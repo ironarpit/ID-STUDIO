@@ -20,11 +20,13 @@ import {
   ChevronUp,
   ChevronRight,
   BookmarkCheck,
-  Users
+  Users,
+  HardDriveDownload
 } from 'lucide-react';
 import { BarcodeMasterUploadModal } from './BarcodeMasterUploadModal';
 import { BarcodeOverridesManager } from './BarcodeOverridesManager';
 import { PurchaseResponsibilityUploadModal } from './PurchaseResponsibilityUploadModal';
+import { DataSafetySection } from './DataSafetySection';
 import { usePurchaseContact } from '../context/PurchaseContactContext';
 import { StoreInfo, fetchBarcodeMasterStatus } from '../utils/api';
 import { BarcodeMasterStatus, StockReportMeta, FocusMaster, FocusType, Product } from '../types';
@@ -415,6 +417,7 @@ interface AdminSettingsModalProps {
   onClearFocusMaster?: (type: FocusType) => Promise<void>;
   onResetOfflineAppData?: () => Promise<void>;
   onReloadStock?: () => void;
+  onBackupRestored?: () => Promise<void> | void;
 }
 
 export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
@@ -431,7 +434,8 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   onOpenFocusUpload,
   onClearFocusMaster,
   onResetOfflineAppData,
-  onReloadStock
+  onReloadStock,
+  onBackupRestored
 }) => {
   const [confirmClearStock, setConfirmClearStock] = useState(false);
   const [confirmClearBarcode, setConfirmClearBarcode] = useState(false);
@@ -441,7 +445,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   const [confirmResetApp, setConfirmResetApp] = useState(false);
 
   // Mobile Accordion State (all collapsed by default, only one open at a time)
-  type MobileSectionKey = 'stock' | 'barcode' | 'purchase' | 'overrides' | 'core' | 'non_core' | 'offline' | null;
+  type MobileSectionKey = 'stock' | 'barcode' | 'purchase' | 'overrides' | 'core' | 'non_core' | 'data_safety' | 'offline' | null;
   const [mobileExpandedSection, setMobileExpandedSection] = useState<MobileSectionKey>(null);
 
   const toggleMobileSection = (section: MobileSectionKey) => {
@@ -519,6 +523,16 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
       console.error('Failed to clear Barcode Master:', err);
     }
   };
+
+  const handleAfterRestore = useCallback(async () => {
+    await Promise.allSettled([
+      loadBarcodeMaster(),
+      reloadPurchaseMaster(),
+    ]);
+    if (onBackupRestored) {
+      await onBackupRestored();
+    }
+  }, [loadBarcodeMaster, reloadPurchaseMaster, onBackupRestored]);
 
   return (
     <>
@@ -1109,6 +1123,22 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                 </div>
               </MobileAccordionRow>
 
+              {/* 4B. DATA SAFETY / BACKUP & RESTORE ACCORDION */}
+              <MobileAccordionRow
+                id="mobile-data-safety-accordion"
+                icon={<HardDriveDownload className="w-3.5 h-3.5" />}
+                iconBgColor="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-800/60"
+                title="Data Safety"
+                badge={{
+                  label: 'Backup & Restore',
+                  variant: 'active'
+                }}
+                isOpen={mobileExpandedSection === 'data_safety'}
+                onToggle={() => toggleMobileSection('data_safety')}
+              >
+                <DataSafetySection compact onBackupRestored={handleAfterRestore} />
+              </MobileAccordionRow>
+
               {/* 5. OFFLINE APP DATA ACCORDION */}
               <MobileAccordionRow
                 id="mobile-offline-data-accordion"
@@ -1512,7 +1542,10 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                 />
               </div>
 
-              {/* 4. OFFLINE APP DATA */}
+              {/* 4B. DATA SAFETY / BACKUP & RESTORE */}
+              <DataSafetySection onBackupRestored={handleAfterRestore} />
+
+              {/* 5. OFFLINE APP DATA */}
               <div
                 id="admin-offline-data-card"
                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"

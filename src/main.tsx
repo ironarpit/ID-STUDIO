@@ -45,6 +45,7 @@ if (typeof window !== 'undefined') {
 }
 
 import App from './App.tsx';
+import { CentralControlAppShell } from './components/centralControl/CentralControlAppShell.tsx';
 import './index.css';
 import { isAndroidNative, isElectronDesktop } from './utils/platform';
 
@@ -59,7 +60,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !isAndroidN
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <CentralControlAppShell>
+      <App />
+    </CentralControlAppShell>
   </StrictMode>,
 );
 

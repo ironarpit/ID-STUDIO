@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -15,12 +15,16 @@
     "desktop:dev": "npm run build:electron && electron .",
     "desktop:build:win": "npm run build:web && npm run build:electron && electron-builder --config electron-builder.yml --win nsis --x64",
     "clean": "rm -rf dist dist-server server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "verify:update-safety": "tsx scripts/verify-update-safety.ts",
+    "migrate:debug-apk": "node scripts/migrate-debug-apk.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
     "@capacitor/cli": "^8.6.2",
     "@capacitor/core": "^8.6.2",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/share": "^8.0.3",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@types/compression": "^1.8.1",
@@ -31,11 +35,13 @@
     "dotenv": "^17.2.3",
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
+    "fake-indexeddb": "^6.2.8",
     "html5-qrcode": "^2.3.8",
     "jimp": "^1.6.1",
     "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "papaparse": "^5.5.4",

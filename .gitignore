@@ -9,3 +9,6 @@ coverage/
 !.env.example
 dist-electron/
 release/
+*.jks
+*.keystore
+keystore.properties

@@ -7,6 +7,30 @@ declare global {
     electronAPI?: {
       isElectron?: boolean;
       platform?: string;
+      centralControl?: {
+        getDeviceIdentity: () => Promise<{
+          installationId: string;
+          platform: 'windows';
+          deviceLabel: string;
+          osVersion: string;
+          appVersion: string;
+          publicKeyJwk: JsonWebKey;
+          hardwareBacked: boolean;
+        }>;
+        signChallenge: (payload: string) => Promise<{ signature: string }>;
+        saveEncryptedState: (key: string, value: string) => Promise<{ ok: boolean }>;
+        loadEncryptedState: (key: string) => Promise<{ value: string | null }>;
+        clearEncryptedState: (key: string) => Promise<{ ok: boolean }>;
+        signInWithGoogle: (params: {
+          clientId: string;
+          workerBaseUrl: string;
+        }) => Promise<{
+          idToken: string;
+          email: string;
+          displayName: string;
+          picture?: string | null;
+        }>;
+      };
     };
   }
 }

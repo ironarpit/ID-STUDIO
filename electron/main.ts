@@ -1,7 +1,11 @@
-import { app, BrowserWindow, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  runDesktopPkceOAuthFlow,
+  WindowsCentralControlVault,
+} from './centralControlNative';
 
 const APP_NAME = 'ID STUDIO';
 const APP_USER_MODEL_ID = 'com.ironarpit.idstudio';
@@ -208,10 +212,91 @@ if (!gotSingleInstanceLock) {
     }
   });
 
+  function registerCentralControlIpc(): void {
+    const vault = new WindowsCentralControlVault({
+      vaultDirectory: app.getPath('userData'),
+      appVersion: app.getVersion(),
+      requireEncryption: app.isPackaged && process.platform === 'win32',
+      cipher: {
+        isAvailable: () => safeStorage.isEncryptionAvailable(),
+        isDpapiBacked: process.platform === 'win32',
+        encrypt: (plaintext: string) => safeStorage.encryptString(plaintext).toString('base64'),
+        decrypt: (encoded: string) =>
+          safeStorage.decryptString(Buffer.from(encoded, 'base64')),
+      },
+    });
+
+    const assertTrustedSender = (event: Electron.IpcMainInvokeEvent) => {
+      const senderUrl = event.senderFrame?.url || '';
+      if (!isTrustedOrigin(senderUrl)) {
+        throw new Error('Untrusted IPC origin rejected.');
+      }
+    };
+
+    ipcMain.handle('idstudio-control:get-device-identity', (event) => {
+      assertTrustedSender(event);
+      return vault.getDeviceIdentity();
+    });
+
+    ipcMain.handle('idstudio-control:sign-challenge', (event, args: { payload?: string }) => {
+      assertTrustedSender(event);
+      const payload = typeof args?.payload === 'string' ? args.payload : '';
+      return { signature: vault.signChallenge(payload) };
+    });
+
+    ipcMain.handle(
+      'idstudio-control:save-state',
+      (event, args: { key?: string; value?: string }) => {
+        assertTrustedSender(event);
+        if (typeof args?.key !== 'string' || typeof args?.value !== 'string') {
+          throw new Error('Invalid state payload.');
+        }
+        vault.saveState(args.key, args.value);
+        return { ok: true };
+      }
+    );
+
+    ipcMain.handle('idstudio-control:load-state', (event, args: { key?: string }) => {
+      assertTrustedSender(event);
+      const key = typeof args?.key === 'string' ? args.key : '';
+      return { value: vault.loadState(key) };
+    });
+
+    ipcMain.handle('idstudio-control:clear-state', (event, args: { key?: string }) => {
+      assertTrustedSender(event);
+      const key = typeof args?.key === 'string' ? args.key : '';
+      vault.clearState(key);
+      return { ok: true };
+    });
+
+    ipcMain.handle(
+      'idstudio-control:google-oauth-pkce',
+      async (event, args: { clientId?: string; workerBaseUrl?: string }) => {
+        assertTrustedSender(event);
+        const clientId = typeof args?.clientId === 'string' ? args.clientId : '';
+        const workerBaseUrl = typeof args?.workerBaseUrl === 'string' ? args.workerBaseUrl : '';
+        return runDesktopPkceOAuthFlow({
+          clientId,
+          workerBaseUrl,
+          openSystemBrowser: async (authUrl) => {
+            openApprovedExternalUrl(authUrl);
+          },
+          focusAppWindow: () => {
+            if (mainWindow) {
+              if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.focus();
+            }
+          },
+        });
+      }
+    );
+  }
+
   app.whenReady().then(() => {
     const appSession = session.fromPartition(PERSISTENT_PARTITION);
     registerDistProtocol(appSession);
     configureSessionSecurity(appSession);
+    registerCentralControlIpc();
     mainWindow = createMainWindow();
 
     app.on('activate', () => {

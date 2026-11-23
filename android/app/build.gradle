@@ -3,12 +3,21 @@ apply plugin: 'com.android.application'
 android {
     namespace = "com.ironarpit.idstudio"
     compileSdk = rootProject.ext.compileSdkVersion
+
+    def envVersionCode = System.getenv("ANDROID_VERSION_CODE")
+    def propVersionCode = project.findProperty("androidVersionCode")
+    def resolvedVersionCode = ((propVersionCode ?: envVersionCode ?: "1") as String).toInteger()
+
+    def envVersionName = System.getenv("ANDROID_VERSION_NAME")
+    def propVersionName = project.findProperty("androidVersionName")
+    def resolvedVersionName = (propVersionName ?: envVersionName ?: "1.0.0") as String
+
     defaultConfig {
         applicationId "com.ironarpit.idstudio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +25,51 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("ID_STUDIO_KEYSTORE_PATH")
+            def ksPass = System.getenv("ID_STUDIO_ANDROID_KEYSTORE_PASSWORD")
+            def keyAliasVal = System.getenv("ID_STUDIO_ANDROID_KEY_ALIAS")
+            def keyPass = System.getenv("ID_STUDIO_ANDROID_KEY_PASSWORD")
+            if (ksPath && ksPass && keyAliasVal && keyPass) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias keyAliasVal
+                keyPassword keyPass
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def runningReleaseTask = taskGraph.allTasks.any { task ->
+        def n = task.name.toLowerCase()
+        (n.contains("assemblerelease") || n.contains("bundlerelease") || n.contains("packagerelease"))
+    }
+    if (runningReleaseTask) {
+        def ksPath = System.getenv("ID_STUDIO_KEYSTORE_PATH")
+        def ksPass = System.getenv("ID_STUDIO_ANDROID_KEYSTORE_PASSWORD")
+        def keyAliasVal = System.getenv("ID_STUDIO_ANDROID_KEY_ALIAS")
+        def keyPass = System.getenv("ID_STUDIO_ANDROID_KEY_PASSWORD")
+        if (!ksPath || !ksPass || !keyAliasVal || !keyPass) {
+            throw new GradleException("Missing mandatory Android release signing environment variables (ID_STUDIO_KEYSTORE_PATH, ID_STUDIO_ANDROID_KEYSTORE_PASSWORD, ID_STUDIO_ANDROID_KEY_ALIAS, ID_STUDIO_ANDROID_KEY_PASSWORD).")
+        }
+        if (!file(ksPath).exists()) {
+            throw new GradleException("Android release keystore file not found at ID_STUDIO_KEYSTORE_PATH: ${ksPath}")
         }
     }
 }
@@ -35,6 +85,9 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.credentials:credentials:1.5.0"
+    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"
+    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

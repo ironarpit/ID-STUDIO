@@ -1,0 +1,19 @@
+# Local Cloudflare Worker development variables (`npx wrangler dev`)
+# Copy this file to `.dev.vars` (never commit `.dev.vars` to Git).
+
+GOOGLE_CLIENT_ID=replace-with-id-studio-client-id.apps.googleusercontent.com
+GOOGLE_ANDROID_CLIENT_ID=
+GOOGLE_DESKTOP_CLIENT_ID=
+GOOGLE_DESKTOP_CLIENT_SECRET=
+OWNER_GOOGLE_SUB=replace-with-owner-google-sub
+OWNER_GOOGLE_EMAIL=
+SESSION_SECRET=replace-with-at-least-32-random-bytes-hex
+# Recommended asymmetric ES256 private P-256 JWK JSON string (private key stays ONLY on server):
+LEASE_SIGNING_PRIVATE_JWK=
+LEASE_SIGNING_SECRET=replace-with-a-different-32-random-bytes-hex
+ALLOWED_DASHBOARD_ORIGINS=http://localhost:5174
+SESSION_TTL_SECONDS=43200
+FRESH_AUTH_MAX_AGE_SECONDS=300
+LEASE_TTL_SECONDS=86400
+OFFLINE_GRACE_MAX_SECONDS=259200
+CHALLENGE_TTL_SECONDS=120

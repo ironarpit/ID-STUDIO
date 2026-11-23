@@ -1,0 +1,755 @@
+import {
+  CentralControlRuntimeConfig,
+  getCentralControlConfig,
+} from './centralControlConfig';
+import {
+  CachedAuthorizationSnapshot,
+  evaluateCachedAuthorizationState,
+  LeaseEvaluationResult,
+  sanitizePublicVerifyJwk,
+  verifyClientAsymmetricLeaseToken,
+} from './centralControlLease';
+import {
+  CentralControlNativeBridge,
+  NativeDeviceIdentity,
+  resolveDefaultNativeBridge,
+} from './centralControlNativeBridge';
+
+export type CentralControlScreen =
+  | 'inactive'
+  | 'checking'
+  | 'authorized'
+  | 'google_signin'
+  | 'pending_approval'
+  | 'access_denied'
+  | 'device_blocked'
+  | 'connection_required'
+  | 'authorization_expired';
+
+export interface CentralControlStatusSnapshot {
+  screen: CentralControlScreen;
+  enforcementActive: boolean;
+  authorized: boolean;
+  offlineMode: boolean;
+  inGracePeriod: boolean;
+  message: string;
+  serverCode?: string | null;
+  installationId?: string;
+  platform?: 'android' | 'windows' | 'web';
+  deviceLabel?: string;
+  accountEmail?: string | null;
+  accountName?: string | null;
+  hardwareBacked?: boolean;
+  leaseExpiresAtMs?: number;
+  graceExpiresAtMs?: number;
+  lastCheckedAtMs?: number;
+}
+
+interface StoredProfileState {
+  registered: boolean;
+  accountEmail: string;
+  accountName: string;
+  lastServerCode?: string | null;
+  lastServerMessage?: string | null;
+}
+
+const VAULT_PROFILE_KEY = 'profile_v1';
+const VAULT_LEASE_KEY = 'lease_v1';
+
+class NetworkUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NetworkUnavailableError';
+  }
+}
+
+export interface CentralControlClientDeps {
+  config?: CentralControlRuntimeConfig;
+  nativeBridge?: CentralControlNativeBridge | null;
+  fetchFn?: typeof fetch;
+  nowMs?: () => number;
+  isOnline?: () => boolean;
+}
+
+export class CentralControlClient {
+  private readonly config: CentralControlRuntimeConfig;
+  private readonly nativeBridge: CentralControlNativeBridge | null;
+  private readonly fetchFn: typeof fetch;
+  private readonly nowMs: () => number;
+  private readonly isOnlineFn: () => boolean;
+  private cachedIdentity: NativeDeviceIdentity | null = null;
+  private discoveredClientIds: { android?: string | null; windows?: string | null } = {};
+  private discoveredLeasePublicKeyJwk: JsonWebKey | null = null;
+
+  constructor(deps?: CentralControlClientDeps) {
+    this.config = deps?.config ?? getCentralControlConfig();
+    this.nativeBridge =
+      deps?.nativeBridge !== undefined ? deps.nativeBridge : resolveDefaultNativeBridge();
+    this.fetchFn = deps?.fetchFn ?? ((input, init) => fetch(input, init));
+    this.nowMs = deps?.nowMs ?? (() => Date.now());
+    this.isOnlineFn =
+      deps?.isOnline ?? (() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
+  }
+
+  public isEnforcementActive(): boolean {
+    return this.config.enforcementActive;
+  }
+
+  private async ensureIdentity(): Promise<NativeDeviceIdentity> {
+    if (this.cachedIdentity) return this.cachedIdentity;
+    if (!this.nativeBridge) {
+      throw new Error(
+        `Native Central Control bridge is unavailable on platform '${this.config.targetPlatform}'.`
+      );
+    }
+    this.cachedIdentity = await this.nativeBridge.getDeviceIdentity();
+    return this.cachedIdentity;
+  }
+
+  private async loadProfile(): Promise<StoredProfileState | null> {
+    if (!this.nativeBridge) return null;
+    try {
+      const raw = await this.nativeBridge.loadEncryptedState(VAULT_PROFILE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as StoredProfileState;
+    } catch {
+      return null;
+    }
+  }
+
+  private async saveProfile(profile: StoredProfileState): Promise<void> {
+    if (!this.nativeBridge) return;
+    await this.nativeBridge.saveEncryptedState(VAULT_PROFILE_KEY, JSON.stringify(profile));
+  }
+
+  private async loadLeaseSnapshot(): Promise<CachedAuthorizationSnapshot | null> {
+    if (!this.nativeBridge) return null;
+    try {
+      const raw = await this.nativeBridge.loadEncryptedState(VAULT_LEASE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as CachedAuthorizationSnapshot;
+    } catch {
+      return null;
+    }
+  }
+
+  private async saveLeaseSnapshot(snapshot: CachedAuthorizationSnapshot): Promise<void> {
+    if (!this.nativeBridge) return;
+    await this.nativeBridge.saveEncryptedState(VAULT_LEASE_KEY, JSON.stringify(snapshot));
+  }
+
+  private async apiJson<T>(
+    path: string,
+    init?: RequestInit
+  ): Promise<{ status: number; data: T }> {
+    const base = this.config.workerBaseUrl;
+    if (!base) {
+      throw new Error('VITE_OWNER_CONTROL_URL is not configured.');
+    }
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${base}${path}`, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(init?.headers ?? {}),
+        },
+      });
+    } catch (err) {
+      throw new NetworkUnavailableError(
+        err instanceof Error ? err.message : 'Network connection unavailable.'
+      );
+    }
+
+    if (response.status >= 502 && response.status <= 504) {
+      throw new NetworkUnavailableError(`Server temporarily unreachable (${response.status}).`);
+    }
+
+    const data = (await response.json().catch(() => ({}))) as T;
+    return { status: response.status, data };
+  }
+
+  private async ensureRemotePublicConfig(): Promise<void> {
+    if (!this.config.workerBaseUrl) return;
+    if (
+      (this.config.pinnedLeasePublicKeyJwk || this.discoveredLeasePublicKeyJwk) &&
+      (this.config.targetPlatform === 'android'
+        ? this.config.androidServerClientId || this.discoveredClientIds.android
+        : this.config.windowsDesktopClientId || this.discoveredClientIds.windows)
+    ) {
+      return;
+    }
+
+    const { status, data } = await this.apiJson<{
+      leasePublicKeyJwk?: JsonWebKey | null;
+      googleClientIds?: { android?: string | null; windows?: string | null };
+    }>('/api/client/config', { method: 'GET' });
+
+    if (status === 200) {
+      if (data.leasePublicKeyJwk && !this.config.pinnedLeasePublicKeyJwk) {
+        this.discoveredLeasePublicKeyJwk = sanitizePublicVerifyJwk(data.leasePublicKeyJwk);
+      }
+      if (data.googleClientIds) {
+        this.discoveredClientIds = data.googleClientIds;
+      }
+    }
+  }
+
+  private mapDenialCodeToScreen(code?: string | null): CentralControlScreen {
+    if (code === 'device_blocked') return 'device_blocked';
+    if (code === 'device_pending' || code === 'account_pending') return 'pending_approval';
+    return 'access_denied';
+  }
+
+  private async evaluateOfflineFallback(
+    identity: NativeDeviceIdentity,
+    profile: StoredProfileState | null,
+    snapshot: CachedAuthorizationSnapshot | null,
+    contextNote?: string
+  ): Promise<CentralControlStatusSnapshot> {
+    const now = this.nowMs();
+    const evaluation: LeaseEvaluationResult = await evaluateCachedAuthorizationState({
+      snapshot,
+      expectedInstallationId: identity.installationId,
+      pinnedPublicKeyJwk: this.config.pinnedLeasePublicKeyJwk ?? this.discoveredLeasePublicKeyJwk,
+      defaultOfflineGraceMaxMs: this.config.offlineGraceMaxMs,
+      nowMs: now,
+    });
+
+    if (evaluation.valid && snapshot) {
+      // Advance monotonic watermark cleanly so subsequent backwards clock shifts are detected
+      if (now > snapshot.highestObservedWallMs) {
+        await this.saveLeaseSnapshot({
+          ...snapshot,
+          highestObservedWallMs: now,
+        });
+      }
+      return {
+        screen: 'authorized',
+        enforcementActive: true,
+        authorized: true,
+        offlineMode: true,
+        inGracePeriod: evaluation.mode === 'offline_grace',
+        message: contextNote || evaluation.message,
+        serverCode: evaluation.reasonCode,
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        accountEmail: snapshot.accountEmail || profile?.accountEmail || null,
+        accountName: snapshot.accountName || profile?.accountName || null,
+        hardwareBacked: identity.hardwareBacked,
+        leaseExpiresAtMs: evaluation.leaseExpiresAtMs,
+        graceExpiresAtMs: evaluation.graceExpiresAtMs,
+        lastCheckedAtMs: now,
+      };
+    }
+
+    if (snapshot?.explicitRevocationCode) {
+      return {
+        screen: this.mapDenialCodeToScreen(snapshot.explicitRevocationCode),
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: true,
+        inGracePeriod: false,
+        message:
+          snapshot.explicitRevocationMessage ||
+          'Access restricted by ID STUDIO owner policy.',
+        serverCode: snapshot.explicitRevocationCode,
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        accountEmail: snapshot.accountEmail || profile?.accountEmail || null,
+        accountName: snapshot.accountName || profile?.accountName || null,
+        hardwareBacked: identity.hardwareBacked,
+        lastCheckedAtMs: now,
+      };
+    }
+
+    if (
+      evaluation.reasonCode === 'grace_expired' ||
+      evaluation.reasonCode === 'clock_tampered'
+    ) {
+      return {
+        screen: 'authorization_expired',
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: true,
+        inGracePeriod: false,
+        message: evaluation.message,
+        serverCode: evaluation.reasonCode,
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        accountEmail: snapshot?.accountEmail || profile?.accountEmail || null,
+        accountName: snapshot?.accountName || profile?.accountName || null,
+        hardwareBacked: identity.hardwareBacked,
+        leaseExpiresAtMs: evaluation.leaseExpiresAtMs,
+        graceExpiresAtMs: evaluation.graceExpiresAtMs,
+        lastCheckedAtMs: now,
+      };
+    }
+
+    if (profile?.lastServerCode === 'device_pending' || profile?.lastServerCode === 'account_pending') {
+      return {
+        screen: 'pending_approval',
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: true,
+        inGracePeriod: false,
+        message:
+          profile.lastServerMessage ||
+          'Awaiting owner approval in the ID STUDIO Owner Console.',
+        serverCode: profile.lastServerCode,
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        accountEmail: profile.accountEmail,
+        accountName: profile.accountName,
+        hardwareBacked: identity.hardwareBacked,
+        lastCheckedAtMs: now,
+      };
+    }
+
+    return {
+      screen: profile?.registered ? 'connection_required' : 'google_signin',
+      enforcementActive: true,
+      authorized: false,
+      offlineMode: true,
+      inGracePeriod: false,
+      message:
+        contextNote ||
+        (profile?.registered
+          ? 'Internet connection required to verify device authorization.'
+          : 'Sign in with your Google account to register this device.'),
+      serverCode: evaluation.reasonCode,
+      installationId: identity.installationId,
+      platform: identity.platform,
+      deviceLabel: identity.deviceLabel,
+      accountEmail: profile?.accountEmail ?? null,
+      accountName: profile?.accountName ?? null,
+      hardwareBacked: identity.hardwareBacked,
+      lastCheckedAtMs: now,
+    };
+  }
+
+  private async runChallengeAndAuthorize(params: {
+    identity: NativeDeviceIdentity;
+    profile: StoredProfileState;
+    challenge?: { challengeId: string; signingPayload: string };
+    googleIdToken?: string | null;
+  }): Promise<CentralControlStatusSnapshot> {
+    if (!this.nativeBridge) {
+      throw new Error('Native Central Control bridge unavailable.');
+    }
+
+    let activeChallenge = params.challenge;
+    if (!activeChallenge) {
+      const chgRes = await this.apiJson<{
+        challengeId?: string;
+        signingPayload?: string;
+        error?: string;
+        message?: string;
+      }>('/api/client/challenge', {
+        method: 'POST',
+        body: JSON.stringify({ installationId: params.identity.installationId }),
+      });
+
+      if (chgRes.status === 404 || chgRes.data.error === 'device_not_registered') {
+        await this.saveProfile({
+          ...params.profile,
+          registered: false,
+          lastServerCode: 'device_not_registered',
+          lastServerMessage: 'Device is not registered yet.',
+        });
+        return {
+          screen: 'google_signin',
+          enforcementActive: true,
+          authorized: false,
+          offlineMode: false,
+          inGracePeriod: false,
+          message: 'Please sign in with Google to register this installation.',
+          serverCode: 'device_not_registered',
+          installationId: params.identity.installationId,
+          platform: params.identity.platform,
+          deviceLabel: params.identity.deviceLabel,
+          accountEmail: params.profile.accountEmail,
+          accountName: params.profile.accountName,
+          hardwareBacked: params.identity.hardwareBacked,
+          lastCheckedAtMs: this.nowMs(),
+        };
+      }
+
+      if (chgRes.status !== 200 || !chgRes.data.challengeId || !chgRes.data.signingPayload) {
+        throw new Error(chgRes.data.message || chgRes.data.error || 'Failed to obtain auth challenge.');
+      }
+      activeChallenge = {
+        challengeId: chgRes.data.challengeId,
+        signingPayload: chgRes.data.signingPayload,
+      };
+    }
+
+    const signature = await this.nativeBridge.signChallenge(activeChallenge.signingPayload);
+    const authRes = await this.apiJson<{
+      authorized?: boolean;
+      code?: string;
+      error?: string;
+      message?: string;
+      leaseAlg?: string;
+      leaseToken?: string;
+      leasePublicKeyJwk?: JsonWebKey | null;
+      serverTime?: number;
+    }>('/api/client/authorize', {
+      method: 'POST',
+      body: JSON.stringify({
+        installationId: params.identity.installationId,
+        challengeId: activeChallenge.challengeId,
+        signature,
+        ...(params.googleIdToken ? { googleIdToken: params.googleIdToken } : {}),
+      }),
+    });
+
+    const now = this.nowMs();
+
+    if (authRes.status === 200 && authRes.data.authorized && authRes.data.leaseToken) {
+      const verificationKey =
+        this.config.pinnedLeasePublicKeyJwk ??
+        (authRes.data.leasePublicKeyJwk
+          ? sanitizePublicVerifyJwk(authRes.data.leasePublicKeyJwk)
+          : this.discoveredLeasePublicKeyJwk);
+
+      if (!verificationKey) {
+        throw new Error(
+          'Server issued a lease without a verifiable ECDSA P-256 public verification key.'
+        );
+      }
+
+      const verifiedPayload = await verifyClientAsymmetricLeaseToken({
+        token: authRes.data.leaseToken,
+        publicKeyJwk: verificationKey,
+        expectedInstallationId: params.identity.installationId,
+      });
+
+      const serverTime =
+        typeof authRes.data.serverTime === 'number' ? authRes.data.serverTime : now;
+      const existingSnap = await this.loadLeaseSnapshot();
+      const watermark = Math.max(
+        now,
+        serverTime,
+        existingSnap?.highestObservedWallMs ?? 0
+      );
+
+      const newSnapshot: CachedAuthorizationSnapshot = {
+        installationId: params.identity.installationId,
+        accountEmail: params.profile.accountEmail,
+        accountName: params.profile.accountName,
+        leaseToken: authRes.data.leaseToken,
+        leasePublicKeyJwk: verificationKey,
+        lastVerifiedServerTimeMs: serverTime,
+        highestObservedWallMs: watermark,
+        explicitRevocationCode: null,
+        explicitRevocationMessage: null,
+      };
+      await this.saveLeaseSnapshot(newSnapshot);
+      await this.saveProfile({
+        ...params.profile,
+        registered: true,
+        lastServerCode: 'authorized',
+        lastServerMessage: 'Authorized',
+      });
+
+      const graceExpiresAtMs =
+        verifiedPayload.issuedAt +
+        Math.min(
+          verifiedPayload.offlineGraceMaxSeconds * 1000,
+          this.config.offlineGraceMaxMs
+        );
+
+      return {
+        screen: 'authorized',
+        enforcementActive: true,
+        authorized: true,
+        offlineMode: false,
+        inGracePeriod: false,
+        message: 'Authorized by ID STUDIO Owner Control.',
+        serverCode: 'authorized',
+        installationId: params.identity.installationId,
+        platform: params.identity.platform,
+        deviceLabel: params.identity.deviceLabel,
+        accountEmail: params.profile.accountEmail,
+        accountName: params.profile.accountName,
+        hardwareBacked: params.identity.hardwareBacked,
+        leaseExpiresAtMs: verifiedPayload.expiresAt,
+        graceExpiresAtMs,
+        lastCheckedAtMs: now,
+      };
+    }
+
+    // Authoritative server denial (403 / 401 explicit code)
+    const serverCode = authRes.data.code || authRes.data.error || 'access_denied';
+    const serverMsg =
+      authRes.data.message ||
+      (serverCode === 'device_pending'
+        ? 'This device is awaiting approval from the ID STUDIO owner.'
+        : serverCode === 'account_pending'
+          ? 'Your Google account is awaiting approval from the ID STUDIO owner.'
+          : serverCode === 'device_blocked'
+            ? 'This device has been blocked by the ID STUDIO owner.'
+            : serverCode === 'global_disabled'
+              ? 'ID STUDIO access has been disabled globally by the owner.'
+              : 'Authorization denied.');
+
+    await this.saveProfile({
+      ...params.profile,
+      registered: true,
+      lastServerCode: serverCode,
+      lastServerMessage: serverMsg,
+    });
+
+    const existingSnap = await this.loadLeaseSnapshot();
+    const isPending = serverCode === 'device_pending' || serverCode === 'account_pending';
+    if (existingSnap) {
+      await this.saveLeaseSnapshot({
+        ...existingSnap,
+        explicitRevocationCode: isPending ? null : serverCode,
+        explicitRevocationMessage: isPending ? null : serverMsg,
+      });
+    } else if (!isPending) {
+      await this.saveLeaseSnapshot({
+        installationId: params.identity.installationId,
+        accountEmail: params.profile.accountEmail,
+        accountName: params.profile.accountName,
+        leaseToken: '',
+        leasePublicKeyJwk: this.config.pinnedLeasePublicKeyJwk ?? { kty: 'EC', crv: 'P-256' },
+        lastVerifiedServerTimeMs: now,
+        highestObservedWallMs: now,
+        explicitRevocationCode: serverCode,
+        explicitRevocationMessage: serverMsg,
+      });
+    }
+
+    return {
+      screen: this.mapDenialCodeToScreen(serverCode),
+      enforcementActive: true,
+      authorized: false,
+      offlineMode: false,
+      inGracePeriod: false,
+      message: serverMsg,
+      serverCode,
+      installationId: params.identity.installationId,
+      platform: params.identity.platform,
+      deviceLabel: params.identity.deviceLabel,
+      accountEmail: params.profile.accountEmail,
+      accountName: params.profile.accountName,
+      hardwareBacked: params.identity.hardwareBacked,
+      lastCheckedAtMs: now,
+    };
+  }
+
+  public async evaluateAccess(options?: {
+    forceOnlineRefresh?: boolean;
+  }): Promise<CentralControlStatusSnapshot> {
+    if (!this.config.enforcementActive) {
+      return {
+        screen: 'inactive',
+        enforcementActive: false,
+        authorized: true,
+        offlineMode: false,
+        inGracePeriod: false,
+        message: 'Central Owner Control enforcement is inactive in this release configuration.',
+      };
+    }
+
+    const identity = await this.ensureIdentity();
+    const profile = await this.loadProfile();
+    const snapshot = await this.loadLeaseSnapshot();
+
+    if (!this.config.workerBaseUrl) {
+      return {
+        screen: 'connection_required',
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: true,
+        inGracePeriod: false,
+        message:
+          'Central Control is enabled but VITE_OWNER_CONTROL_URL is not configured in this build.',
+        serverCode: 'worker_url_missing',
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        accountEmail: profile?.accountEmail ?? null,
+        accountName: profile?.accountName ?? null,
+        hardwareBacked: identity.hardwareBacked,
+      };
+    }
+
+    if (!profile?.registered) {
+      return {
+        screen: 'google_signin',
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: !this.isOnlineFn(),
+        inGracePeriod: false,
+        message: 'Sign in with your Google account to register this ID STUDIO installation.',
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        hardwareBacked: identity.hardwareBacked,
+      };
+    }
+
+    if (!this.isOnlineFn()) {
+      return this.evaluateOfflineFallback(identity, profile, snapshot);
+    }
+
+    // Online check: always refresh if forceOnlineRefresh, or revoked, or lease within 2h of expiry or expired
+    const now = this.nowMs();
+    if (!options?.forceOnlineRefresh && snapshot && !snapshot.explicitRevocationCode) {
+      const cachedCheck = await evaluateCachedAuthorizationState({
+        snapshot,
+        expectedInstallationId: identity.installationId,
+        pinnedPublicKeyJwk: this.config.pinnedLeasePublicKeyJwk ?? this.discoveredLeasePublicKeyJwk,
+        defaultOfflineGraceMaxMs: this.config.offlineGraceMaxMs,
+        nowMs: now,
+      });
+      if (
+        cachedCheck.valid &&
+        cachedCheck.mode === 'active_lease' &&
+        cachedCheck.leaseExpiresAtMs &&
+        cachedCheck.leaseExpiresAtMs - now > 2 * 60 * 60 * 1000
+      ) {
+        return {
+          screen: 'authorized',
+          enforcementActive: true,
+          authorized: true,
+          offlineMode: false,
+          inGracePeriod: false,
+          message: 'Authorized via active verified lease.',
+          serverCode: 'authorized',
+          installationId: identity.installationId,
+          platform: identity.platform,
+          deviceLabel: identity.deviceLabel,
+          accountEmail: snapshot.accountEmail,
+          accountName: snapshot.accountName,
+          hardwareBacked: identity.hardwareBacked,
+          leaseExpiresAtMs: cachedCheck.leaseExpiresAtMs,
+          graceExpiresAtMs: cachedCheck.graceExpiresAtMs,
+          lastCheckedAtMs: now,
+        };
+      }
+    }
+
+    try {
+      await this.ensureRemotePublicConfig();
+      return await this.runChallengeAndAuthorize({
+        identity,
+        profile,
+      });
+    } catch (err) {
+      if (err instanceof NetworkUnavailableError) {
+        return this.evaluateOfflineFallback(
+          identity,
+          profile,
+          snapshot,
+          'Unable to reach Central Control server; using verified offline state.'
+        );
+      }
+      return this.evaluateOfflineFallback(
+        identity,
+        profile,
+        snapshot,
+        err instanceof Error ? err.message : 'Authorization check failed.'
+      );
+    }
+  }
+
+  public async signInWithGoogleAndRegister(): Promise<CentralControlStatusSnapshot> {
+    if (!this.config.enforcementActive) {
+      return this.evaluateAccess();
+    }
+    if (!this.nativeBridge) {
+      throw new Error('Native Central Control bridge unavailable.');
+    }
+
+    const identity = await this.ensureIdentity();
+    if (!this.isOnlineFn()) {
+      return {
+        screen: 'connection_required',
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: true,
+        inGracePeriod: false,
+        message: 'Internet connectivity is required for Google Sign-In and device registration.',
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        hardwareBacked: identity.hardwareBacked,
+      };
+    }
+
+    await this.ensureRemotePublicConfig();
+
+    const androidServerClientId =
+      this.config.androidServerClientId || this.discoveredClientIds.android || '';
+    const windowsDesktopClientId =
+      this.config.windowsDesktopClientId || this.discoveredClientIds.windows || '';
+
+    const googleAuth = await this.nativeBridge.signInWithGoogle({
+      androidServerClientId,
+      windowsDesktopClientId,
+      workerBaseUrl: this.config.workerBaseUrl,
+    });
+
+    const regRes = await this.apiJson<{
+      installationId?: string;
+      status?: string;
+      accountStatus?: string;
+      globalAppEnabled?: boolean;
+      challenge?: { challengeId: string; signingPayload: string };
+      leasePublicKeyJwk?: JsonWebKey | null;
+      error?: string;
+      message?: string;
+    }>('/api/client/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        installationId: identity.installationId,
+        platform: identity.platform,
+        deviceLabel: identity.deviceLabel,
+        osVersion: identity.osVersion,
+        appVersion: identity.appVersion,
+        publicKeyJwk: identity.publicKeyJwk,
+        googleIdToken: googleAuth.idToken,
+      }),
+    });
+
+    if (regRes.status !== 200 || !regRes.data.challenge) {
+      throw new Error(regRes.data.message || regRes.data.error || 'Device registration failed.');
+    }
+
+    if (regRes.data.leasePublicKeyJwk && !this.config.pinnedLeasePublicKeyJwk) {
+      this.discoveredLeasePublicKeyJwk = sanitizePublicVerifyJwk(regRes.data.leasePublicKeyJwk);
+    }
+
+    const profile: StoredProfileState = {
+      registered: true,
+      accountEmail: googleAuth.email,
+      accountName: googleAuth.displayName || googleAuth.email,
+    };
+    await this.saveProfile(profile);
+
+    const res = await this.runChallengeAndAuthorize({
+      identity,
+      profile,
+      challenge: regRes.data.challenge,
+      googleIdToken: googleAuth.idToken,
+    });
+    return res;
+  }
+
+  public async switchGoogleAccount(): Promise<CentralControlStatusSnapshot> {
+    if (this.nativeBridge) {
+      await this.nativeBridge.clearEncryptedState(VAULT_PROFILE_KEY);
+      await this.nativeBridge.clearEncryptedState(VAULT_LEASE_KEY);
+    }
+    return this.evaluateAccess();
+  }
+}

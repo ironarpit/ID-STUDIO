@@ -31,6 +31,16 @@ jobs:
       - name: Install dependencies from lockfile
         run: bun install --frozen-lockfile
 
+      - name: Compute increasing Windows installer version
+        shell: pwsh
+        run: |
+          $winVersion = "1.0.${{ github.run_number }}"
+          "WINDOWS_BUILD_VERSION=$winVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Building ID STUDIO Windows NSIS installer version $winVersion"
+
+      - name: Run update-safety verification
+        run: npm run verify:update-safety -- --mode=windows
+
       - name: TypeScript check
         run: npm run lint
 
@@ -43,14 +53,20 @@ jobs:
       - name: Package Windows NSIS installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --config electron-builder.yml --win nsis --x64 --publish never
+        run: npx electron-builder --config electron-builder.yml --win nsis --x64 --publish never "-c.extraMetadata.version=${{ env.WINDOWS_BUILD_VERSION }}"
 
       - name: Verify installer executable exists
         shell: pwsh
         run: |
+          $expectedPattern = "ID STUDIO-Setup-$($env:WINDOWS_BUILD_VERSION)-x64.exe"
           $exeFiles = Get-ChildItem -Path "release" -Filter "*.exe" -File -ErrorAction SilentlyContinue
           if (-not $exeFiles -or $exeFiles.Count -eq 0) {
             Write-Error "No Windows installer (.exe) was generated in release/."
+            exit 1
+          }
+          $matched = $exeFiles | Where-Object { $_.Name -eq $expectedPattern }
+          if (-not $matched) {
+            Write-Error "Expected versioned installer '$expectedPattern' not found. Found: $($exeFiles.Name -join ', ')"
             exit 1
           }
           $exeFiles | ForEach-Object {

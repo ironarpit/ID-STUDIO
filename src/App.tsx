@@ -14,7 +14,7 @@ import { AiScannerModal } from './components/AiScannerModal';
 import { Sidebar } from './components/Sidebar';
 import { Breadcrumbs, VIEW_TITLES } from './components/Breadcrumbs';
 import { ProductDetailModal } from './components/ProductDetailModal';
-import { PurchaseContactProvider } from './context/PurchaseContactContext';
+import { PurchaseContactProvider, PURCHASE_RESPONSIBILITY_CHANGED_EVENT } from './context/PurchaseContactContext';
 import { PurchaseContactModal } from './components/PurchaseContactSheet';
 import {
   resolveOfflineBarcode,
@@ -57,7 +57,7 @@ import { TopSalesSection } from './components/analytics/TopSalesSection';
 import { ReportsExportCenterView } from './components/reports/ReportsExportCenterView';
 import { AnalyticsTable } from './components/analytics/AnalyticsTable';
 import { StockVariationsView } from './components/analytics/StockVariationsView';
-import { loadStockVariations, enrichProductsWithVariations, StockVariation } from './utils/stockVariations';
+import { loadStockVariations, reloadStockVariationsFromStorage, enrichProductsWithVariations, StockVariation } from './utils/stockVariations';
 import { FloorAuditHub } from './components/audit/FloorAuditHub';
 import { FloorAuditRunner } from './components/audit/FloorAuditRunner';
 import { FlaggedFollowUpView } from './components/audit/FlaggedFollowUpView';
@@ -800,6 +800,49 @@ export default function App() {
       showToast('Could not reload local inventory.', 'error');
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  // Reload all offline React state after a verified ZIP backup restore
+  const handleDataRestored = async () => {
+    try {
+      const [restoredProds, restoredMeta, restoredHistory, restoredStores, restoredVariations] =
+        await Promise.all([
+          getProductsDB(selectedStoreId),
+          getMetaDB(selectedStoreId),
+          getHistoryDB(),
+          fetchStoresList().catch(() => []),
+          reloadStockVariationsFromStorage(),
+        ]);
+
+      productsRef.current = restoredProds || [];
+      setProducts(restoredProds || []);
+      setReportMeta(restoredMeta || null);
+      setScanHistory(Array.isArray(restoredHistory) ? restoredHistory : []);
+      if (Array.isArray(restoredStores) && restoredStores.length > 0) {
+        setStoresList(restoredStores);
+      }
+      setStockVariations({ ...restoredVariations });
+      await loadFocusMastersData();
+
+      setSelectedProduct(null);
+      setLastSearchedProduct(null);
+      setInspectProduct(null);
+      setMatchingProducts([]);
+      setNoProductFoundQuery(null);
+      setActiveBarcode('');
+      setActiveAuditData(null);
+
+      setIsDarkMode(localStorage.getItem('stockscan_theme') === 'dark');
+      window.dispatchEvent(new CustomEvent(PURCHASE_RESPONSIBILITY_CHANGED_EVENT));
+
+      showToast(
+        `Offline backup restored: ${(restoredProds || []).length.toLocaleString('en-IN')} SKUs loaded.`,
+        'success'
+      );
+    } catch (error) {
+      console.error('Failed reloading state after backup restore:', error);
+      showToast('Backup restored, please restart the app to finish refreshing views.', 'info');
     }
   };
 
@@ -2672,6 +2715,7 @@ export default function App() {
             setIsAdminSettingsOpen(false);
           }}
           onReloadStock={handleRefresh}
+          onBackupRestored={handleDataRestored}
         />
       )}
 

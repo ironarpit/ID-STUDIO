@@ -1,0 +1,5 @@
+.dev.vars
+.env.local
+dashboard/dist
+node_modules
+.wrangler

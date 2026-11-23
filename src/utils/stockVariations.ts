@@ -92,6 +92,46 @@ export function notifyStockVariationsChanged(variations: Record<string, StockVar
 }
 
 /**
+ * Reloads stock variations from IndexedDB / localStorage (e.g. after restoring a backup)
+ * and broadcasts the updated map so active views refresh immediately.
+ */
+export async function reloadStockVariationsFromStorage(): Promise<Record<string, StockVariation>> {
+  let merged: Record<string, StockVariation> = {};
+  try {
+    const dbRecords = await getStockVariationsDB();
+    merged = { ...dbRecords };
+  } catch (err) {
+    console.warn('Failed reading stock variations from IndexedDB:', err);
+  }
+
+  if (Object.keys(merged).length === 0 && typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          merged = parsed;
+        }
+      }
+    } catch {
+      // Ignore parse error
+    }
+  }
+
+  memoryCache = { ...merged };
+  isIndexedDBInitialized = true;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  notifyStockVariationsChanged(merged);
+  return { ...merged };
+}
+
+/**
  * Synchronous and persistent save of the stock variations map.
  */
 export function saveStockVariationsMap(variations: Record<string, StockVariation>): boolean {

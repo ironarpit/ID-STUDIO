@@ -1,0 +1,295 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export type VerifyMode = 'all' | 'android' | 'windows';
+
+export interface VerifyOptions {
+  rootDir?: string;
+  mode?: VerifyMode;
+  env?: Record<string, string | undefined>;
+}
+
+export interface VerifyResult {
+  ok: boolean;
+  checks: string[];
+  errors: string[];
+}
+
+const REQUIRED_IDB_STORES = [
+  'products',
+  'meta',
+  'history',
+  'audit_sessions',
+  'audit_results',
+  'focus_masters',
+  'focus_checks',
+  'barcode_master',
+  'barcode_mappings',
+  'near_expiry_batches',
+  'near_expiry_items',
+  'barcode_overrides',
+  'stock_variations',
+  'purchase_responsibility_master',
+  'purchase_responsibility_records',
+];
+
+const REQUIRED_ANDROID_SECRETS = [
+  'ID_STUDIO_ANDROID_KEYSTORE_BASE64',
+  'ID_STUDIO_ANDROID_KEYSTORE_PASSWORD',
+  'ID_STUDIO_ANDROID_KEY_ALIAS',
+  'ID_STUDIO_ANDROID_KEY_PASSWORD',
+];
+
+function readText(rootDir: string, relPath: string): string {
+  const fullPath = path.join(rootDir, relPath);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`Required file missing: ${relPath}`);
+  }
+  return fs.readFileSync(fullPath, 'utf8');
+}
+
+export function verifyIndexedDbSafetyContent(source: string): void {
+  if (!/export\s+const\s+DB_NAME\s*=\s*['"]BSMIQOfflineOnlyDB_v1['"]/.test(source)) {
+    throw new Error("IndexedDB DB_NAME must remain 'BSMIQOfflineOnlyDB_v1'.");
+  }
+  if (!/export\s+const\s+DB_VERSION\s*=\s*16\s*;/.test(source)) {
+    throw new Error('IndexedDB DB_VERSION must remain 16 unless an explicit tested non-destructive migration is approved.');
+  }
+
+  for (const storeName of REQUIRED_IDB_STORES) {
+    if (!source.includes(`'${storeName}'`) && !source.includes(`"${storeName}"`)) {
+      throw new Error(`Missing required IndexedDB object store definition: ${storeName}`);
+    }
+  }
+
+  const upgradeFnMatch = source.match(
+    /export\s+function\s+ensureObjectStoresAndIndexes[\s\S]*?\n\}/
+  );
+  if (!upgradeFnMatch) {
+    throw new Error('Missing ensureObjectStoresAndIndexes function in src/utils/indexedDB.ts.');
+  }
+  const upgradeBody = upgradeFnMatch[0];
+  if (/\bdeleteObjectStore\s*\(/.test(upgradeBody) || /\bdeleteDatabase\s*\(/.test(upgradeBody)) {
+    throw new Error('Destructive IndexedDB operation (deleteObjectStore/deleteDatabase) detected inside upgrade handler.');
+  }
+}
+
+export function verifyElectronIdentityContent(mainTs: string, builderYml: string): void {
+  if (!/const\s+APP_NAME\s*=\s*['"]ID STUDIO['"]/.test(mainTs)) {
+    throw new Error("Electron APP_NAME must remain 'ID STUDIO'.");
+  }
+  if (!/const\s+APP_USER_MODEL_ID\s*=\s*['"]com\.ironarpit\.idstudio['"]/.test(mainTs)) {
+    throw new Error("Electron APP_USER_MODEL_ID must remain 'com.ironarpit.idstudio'.");
+  }
+  if (!/const\s+PERSISTENT_PARTITION\s*=\s*['"]persist:idstudio['"]/.test(mainTs)) {
+    throw new Error("Electron PERSISTENT_PARTITION must remain 'persist:idstudio'.");
+  }
+  if (!/const\s+APP_SCHEME\s*=\s*['"]app['"]/.test(mainTs) || !/const\s+APP_HOST\s*=\s*['"]idstudio['"]/.test(mainTs)) {
+    throw new Error("Electron origin must remain 'app://idstudio'.");
+  }
+
+  if (!/^appId:\s*com\.ironarpit\.idstudio\s*$/m.test(builderYml)) {
+    throw new Error("electron-builder.yml appId must remain 'com.ironarpit.idstudio'.");
+  }
+  if (!/^productName:\s*ID STUDIO\s*$/m.test(builderYml)) {
+    throw new Error("electron-builder.yml productName must remain 'ID STUDIO'.");
+  }
+  if (!/^\s*-\s*target:\s*nsis\s*$/m.test(builderYml)) {
+    throw new Error('electron-builder.yml must retain Windows NSIS target.');
+  }
+  if (!/^\s*deleteAppDataOnUninstall:\s*false\s*$/m.test(builderYml)) {
+    throw new Error('electron-builder.yml must retain deleteAppDataOnUninstall: false.');
+  }
+}
+
+export function verifyAndroidIdentityContent(
+  capacitorConfig: string,
+  appBuildGradle: string,
+  stringsXml: string
+): void {
+  if (!/appId:\s*['"]com\.ironarpit\.idstudio['"]/.test(capacitorConfig)) {
+    throw new Error("capacitor.config.ts appId must remain 'com.ironarpit.idstudio'.");
+  }
+  if (!/appName:\s*['"]ID STUDIO['"]/.test(capacitorConfig)) {
+    throw new Error("capacitor.config.ts appName must remain 'ID STUDIO'.");
+  }
+  if (!/androidScheme:\s*['"]https['"]/.test(capacitorConfig)) {
+    throw new Error("capacitor.config.ts androidScheme must remain 'https' to preserve WebView IndexedDB origin.");
+  }
+
+  if (!/namespace\s*=\s*["']com\.ironarpit\.idstudio["']/.test(appBuildGradle)) {
+    throw new Error('android/app/build.gradle namespace must remain com.ironarpit.idstudio.');
+  }
+  if (!/applicationId\s+["']com\.ironarpit\.idstudio["']/.test(appBuildGradle)) {
+    throw new Error('android/app/build.gradle applicationId must remain com.ironarpit.idstudio.');
+  }
+  if (!/signingConfigs\s*\{[\s\S]*release\s*\{/.test(appBuildGradle)) {
+    throw new Error('android/app/build.gradle must configure signingConfigs.release.');
+  }
+  if (!/ANDROID_VERSION_CODE/.test(appBuildGradle) || !/ANDROID_VERSION_NAME/.test(appBuildGradle)) {
+    throw new Error('android/app/build.gradle must read ANDROID_VERSION_CODE and ANDROID_VERSION_NAME.');
+  }
+  if (!/ID_STUDIO_KEYSTORE_PATH/.test(appBuildGradle)) {
+    throw new Error('android/app/build.gradle must enforce ID_STUDIO_KEYSTORE_PATH for release builds.');
+  }
+
+  if (!/<string name="app_name">ID STUDIO<\/string>/.test(stringsXml)) {
+    throw new Error('android strings.xml app_name must remain ID STUDIO.');
+  }
+  if (!/<string name="package_name">com\.ironarpit\.idstudio<\/string>/.test(stringsXml)) {
+    throw new Error('android strings.xml package_name must remain com.ironarpit.idstudio.');
+  }
+}
+
+export function verifyWorkflowsContent(androidWorkflow: string, windowsWorkflow: string): void {
+  for (const secretName of REQUIRED_ANDROID_SECRETS) {
+    if (!androidWorkflow.includes(secretName)) {
+      throw new Error(`Android workflow missing mandatory secret validation: ${secretName}`);
+    }
+  }
+  if (!androidWorkflow.includes('assembleRelease')) {
+    throw new Error('Android workflow must build a signed Release APK (assembleRelease).');
+  }
+  if (!androidWorkflow.includes('apksigner')) {
+    throw new Error('Android workflow must verify the signed Release APK with apksigner.');
+  }
+  if (!androidWorkflow.includes('GITHUB_RUN_NUMBER')) {
+    throw new Error('Android workflow must automatically increment versionCode/versionName from GITHUB_RUN_NUMBER.');
+  }
+
+  if (!windowsWorkflow.includes('electron-builder') || !windowsWorkflow.includes('--win nsis')) {
+    throw new Error('Windows workflow must package the NSIS installer with electron-builder.');
+  }
+  if (!windowsWorkflow.includes('--publish never')) {
+    throw new Error('Windows workflow must retain --publish never.');
+  }
+  if (!windowsWorkflow.includes('extraMetadata.version=')) {
+    throw new Error('Windows workflow must pass an increasing version via extraMetadata.version.');
+  }
+  if (!windowsWorkflow.includes('github.run_number')) {
+    throw new Error('Windows workflow must automatically increment installer version from github.run_number.');
+  }
+}
+
+export function verifyGitignoreSafety(gitignore: string): void {
+  for (const pattern of ['*.jks', '*.keystore', 'keystore.properties']) {
+    if (!gitignore.includes(pattern)) {
+      throw new Error(`.gitignore must ignore ${pattern} so signing credentials are never committed.`);
+    }
+  }
+}
+
+export function verifyUpdateSafety(options: VerifyOptions = {}): VerifyResult {
+  const rootDir = options.rootDir ?? process.cwd();
+  const mode = options.mode ?? 'all';
+  const env = options.env ?? process.env;
+  const checks: string[] = [];
+  const errors: string[] = [];
+
+  const runCheck = (label: string, fn: () => void) => {
+    try {
+      fn();
+      checks.push(label);
+    } catch (err: any) {
+      errors.push(`${label}: ${err?.message || String(err)}`);
+    }
+  };
+
+  runCheck('IndexedDB identity & non-destructive schema (BSMIQOfflineOnlyDB_v1, v16)', () => {
+    const idb = readText(rootDir, 'src/utils/indexedDB.ts');
+    verifyIndexedDbSafetyContent(idb);
+  });
+
+  runCheck('Gitignore keystore protection', () => {
+    const gitignore = readText(rootDir, '.gitignore');
+    verifyGitignoreSafety(gitignore);
+  });
+
+  if (mode === 'all' || mode === 'android') {
+    runCheck('Android package ID, signing config & versioning', () => {
+      const cap = readText(rootDir, 'capacitor.config.ts');
+      const gradle = readText(rootDir, 'android/app/build.gradle');
+      const strings = readText(rootDir, 'android/app/src/main/res/values/strings.xml');
+      verifyAndroidIdentityContent(cap, gradle, strings);
+    });
+  }
+
+  if (mode === 'all' || mode === 'windows') {
+    runCheck('Electron Windows identity, origin (app://idstudio) & partition (persist:idstudio)', () => {
+      const mainTs = readText(rootDir, 'electron/main.ts');
+      const builderYml = readText(rootDir, 'electron-builder.yml');
+      verifyElectronIdentityContent(mainTs, builderYml);
+    });
+  }
+
+  runCheck('GitHub Actions Android & Windows release workflows', () => {
+    const androidWf = readText(rootDir, '.github/workflows/android-apk.yml');
+    const windowsWf = readText(rootDir, '.github/workflows/windows-desktop.yml');
+    verifyWorkflowsContent(androidWf, windowsWf);
+  });
+
+  if (mode === 'android') {
+    runCheck('CI Android versionCode > 1 & versionName valid', () => {
+      const vc = Number(env.ANDROID_VERSION_CODE || '0');
+      const vn = (env.ANDROID_VERSION_NAME || '').trim();
+      if (!Number.isInteger(vc) || vc <= 1) {
+        throw new Error(`ANDROID_VERSION_CODE must be an integer > 1 in CI builds (received: ${env.ANDROID_VERSION_CODE})`);
+      }
+      if (!/^\d+\.\d+\.\d+$/.test(vn)) {
+        throw new Error(`ANDROID_VERSION_NAME must match Major.Minor.Patch (received: ${vn})`);
+      }
+    });
+  }
+
+  if (mode === 'windows') {
+    runCheck('CI Windows installer version > 1.0.0', () => {
+      const wv = (env.WINDOWS_BUILD_VERSION || '').trim();
+      const match = wv.match(/^(\d+)\.(\d+)\.(\d+)$/);
+      if (!match) {
+        throw new Error(`WINDOWS_BUILD_VERSION must match Major.Minor.Patch (received: ${wv})`);
+      }
+      const [, maj, min, patch] = match.map(Number);
+      if (maj < 1 || (maj === 1 && min === 0 && patch < 1)) {
+        throw new Error(`WINDOWS_BUILD_VERSION must be strictly greater than 1.0.0 (received: ${wv})`);
+      }
+    });
+  }
+
+  return {
+    ok: errors.length === 0,
+    checks,
+    errors,
+  };
+}
+
+function parseCliMode(argv: string[]): VerifyMode {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--mode=android' || (arg === '--mode' && argv[i + 1] === 'android')) return 'android';
+    if (arg === '--mode=windows' || (arg === '--mode' && argv[i + 1] === 'windows')) return 'windows';
+    if (arg === '--mode=all' || (arg === '--mode' && argv[i + 1] === 'all')) return 'all';
+  }
+  return 'all';
+}
+
+const isDirectExecution =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectExecution) {
+  const mode = parseCliMode(process.argv.slice(2));
+  const result = verifyUpdateSafety({ mode });
+  for (const okCheck of result.checks) {
+    console.log(`[PASS] ${okCheck}`);
+  }
+  for (const err of result.errors) {
+    console.error(`[FAIL] ${err}`);
+  }
+  if (!result.ok) {
+    process.exit(1);
+  }
+  console.log(`Update-safety verification passed (${result.checks.length} checks, mode=${mode}).`);
+}

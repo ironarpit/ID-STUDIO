@@ -1,0 +1,1174 @@
+import {
+  buildChallengeSigningPayload,
+  canonicalJwkFingerprint,
+  extractPublicJwkFromPrivateJwk,
+  generateRandomTokenHex,
+  signAsymmetricLeasePayload,
+  signLeasePayload,
+  timingSafeEqualStrings,
+  validateEcdsaP256Jwk,
+  verifyClientChallengeSignature,
+} from './crypto';
+import type { DurableObjectState } from './env';
+import type {
+  AccountRecord,
+  AccountStatus,
+  AdminSessionRecord,
+  AuditEventRecord,
+  AuditOutcome,
+  ChallengeRecord,
+  DeviceRecord,
+  DeviceStatus,
+  GlobalControlState,
+  PlatformType,
+  SignedLeasePayload,
+  WorkerEnv,
+  WorkerRuntimeOverrides,
+} from './types';
+
+const VALID_PLATFORMS = new Set<PlatformType>(['android', 'windows', 'web']);
+const INSTALLATION_ID_REGEX = /^[a-zA-Z0-9_-]{16,128}$/;
+const MAX_AUDIT_LOGS = 500;
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : fallback;
+}
+
+function sanitizeLabel(input: unknown, maxLen: number, fallback: string): string {
+  if (typeof input !== 'string') return fallback;
+  const cleaned = input.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  return cleaned ? cleaned.slice(0, maxLen) : fallback;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+export class OwnerControlDurableObject {
+  private readonly state: DurableObjectState;
+  private readonly env: WorkerEnv;
+  private readonly nowMs: () => number;
+
+  constructor(
+    state: DurableObjectState,
+    env: WorkerEnv,
+    overrides?: Pick<WorkerRuntimeOverrides, 'nowMs'>
+  ) {
+    this.state = state;
+    this.env = env;
+    this.nowMs = overrides?.nowMs ?? (() => Date.now());
+  }
+
+  private async getGlobalState(): Promise<GlobalControlState> {
+    const existing = await this.state.storage.get<GlobalControlState>('meta:global');
+    if (existing) return existing;
+    const initial: GlobalControlState = {
+      appEnabled: true,
+      updatedAt: new Date(this.nowMs()).toISOString(),
+      updatedBySub: 'system',
+      updatedByEmail: 'system',
+      reason: 'Initial Phase 1 baseline (enforcement inactive on clients)',
+    };
+    await this.state.storage.put('meta:global', initial);
+    return initial;
+  }
+
+  private async appendAudit(params: {
+    actorType: AuditEventRecord['actorType'];
+    actorSub: string;
+    actorEmail: string;
+    action: string;
+    targetType: AuditEventRecord['targetType'];
+    targetId: string;
+    detail: string;
+    outcome: AuditOutcome;
+    ipHash: string;
+  }): Promise<AuditEventRecord> {
+    const currentSeq = (await this.state.storage.get<number>('meta:audit_seq')) ?? 0;
+    const nextSeq = currentSeq + 1;
+    const padded = String(nextSeq).padStart(10, '0');
+    const id = `evt_${nextSeq}_${generateRandomTokenHex(4)}`;
+    const record: AuditEventRecord = {
+      id,
+      timestamp: new Date(this.nowMs()).toISOString(),
+      actorType: params.actorType,
+      actorSub: params.actorSub,
+      actorEmail: params.actorEmail,
+      action: params.action,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      detail: params.detail,
+      outcome: params.outcome,
+      ipHash: params.ipHash,
+    };
+
+    await this.state.storage.put('meta:audit_seq', nextSeq);
+    await this.state.storage.put(`audit:${padded}_${id}`, record);
+
+    if (nextSeq > MAX_AUDIT_LOGS) {
+      const oldest = await this.state.storage.list<AuditEventRecord>({
+        prefix: 'audit:',
+        limit: nextSeq - MAX_AUDIT_LOGS,
+      });
+      const keysToDelete = Array.from(oldest.keys());
+      if (keysToDelete.length > 0) {
+        await this.state.storage.delete(keysToDelete);
+      }
+    }
+
+    return record;
+  }
+
+  private async checkRateLimitInternal(params: {
+    bucket: string;
+    limit: number;
+    windowSeconds: number;
+    ipHash: string;
+  }): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
+    const now = this.nowMs();
+    const key = `rate:${params.bucket}`;
+    const existing = await this.state.storage.get<RateBucket>(key);
+
+    if (!existing || now >= existing.resetAt) {
+      const resetAt = now + params.windowSeconds * 1000;
+      await this.state.storage.put(key, { count: 1, resetAt });
+      return {
+        allowed: true,
+        remaining: Math.max(0, params.limit - 1),
+        retryAfterSeconds: params.windowSeconds,
+      };
+    }
+
+    if (existing.count >= params.limit) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds,
+      };
+    }
+
+    const updated: RateBucket = { count: existing.count + 1, resetAt: existing.resetAt };
+    await this.state.storage.put(key, updated);
+    return {
+      allowed: true,
+      remaining: Math.max(0, params.limit - updated.count),
+      retryAfterSeconds: Math.max(1, Math.ceil((updated.resetAt - now) / 1000)),
+    };
+  }
+
+  private async getValidSession(sessionHash: string): Promise<{
+    valid: boolean;
+    reason?: string;
+    session?: AdminSessionRecord;
+  }> {
+    if (!sessionHash) {
+      return { valid: false, reason: 'missing_session' };
+    }
+    const key = `session:${sessionHash}`;
+    const record = await this.state.storage.get<AdminSessionRecord>(key);
+    if (!record) {
+      return { valid: false, reason: 'session_not_found' };
+    }
+    if (record.revoked) {
+      return { valid: false, reason: 'session_revoked' };
+    }
+    if (this.nowMs() >= record.expiresAt) {
+      await this.state.storage.delete(key);
+      return { valid: false, reason: 'session_expired' };
+    }
+    return { valid: true, session: record };
+  }
+
+  private async issueChallengeForDevice(installationId: string): Promise<ChallengeRecord> {
+    const now = this.nowMs();
+    const challengeTtlSec = parsePositiveInt(this.env.CHALLENGE_TTL_SECONDS, 120);
+    const challengeId = `chg_${generateRandomTokenHex(12)}`;
+    const nonce = generateRandomTokenHex(24);
+    const signingPayload = buildChallengeSigningPayload({
+      challengeId,
+      installationId,
+      nonce,
+      issuedAt: now,
+    });
+    const challenge: ChallengeRecord = {
+      challengeId,
+      installationId,
+      nonce,
+      signingPayload,
+      issuedAt: now,
+      expiresAt: now + challengeTtlSec * 1000,
+      used: false,
+    };
+    await this.state.storage.put(`challenge:${challengeId}`, challenge);
+    return challenge;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method.toUpperCase();
+
+    return this.state.blockConcurrencyWhile(async () => {
+      try {
+        if (method === 'POST' && path === '/internal/rate-limit') {
+          const body = (await request.json()) as {
+            bucket: string;
+            limit: number;
+            windowSeconds: number;
+            ipHash: string;
+          };
+          const res = await this.checkRateLimitInternal(body);
+          if (!res.allowed) {
+            await this.appendAudit({
+              actorType: 'system',
+              actorSub: 'rate-limiter',
+              actorEmail: 'system',
+              action: 'rate_limit.exceeded',
+              targetType: 'rate_limit',
+              targetId: body.bucket,
+              detail: `Rate limit exceeded (${body.limit}/${body.windowSeconds}s)`,
+              outcome: 'denied',
+              ipHash: body.ipHash,
+            });
+          }
+          return jsonResponse(res, res.allowed ? 200 : 429);
+        }
+
+        if (method === 'POST' && path === '/internal/audit') {
+          const body = (await request.json()) as Parameters<OwnerControlDurableObject['appendAudit']>[0];
+          const evt = await this.appendAudit(body);
+          return jsonResponse({ ok: true, event: evt }, 201);
+        }
+
+        if (method === 'POST' && path === '/internal/admin/session/create') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            ownerSub: string;
+            ownerEmail: string;
+            ownerName: string;
+            ownerPicture: string | null;
+            userAgentHash: string;
+            ipHash: string;
+            subPinned: boolean;
+          };
+          const now = this.nowMs();
+          const ttlSec = parsePositiveInt(this.env.SESSION_TTL_SECONDS, 43200);
+          const session: AdminSessionRecord = {
+            sessionHash: body.sessionHash,
+            ownerSub: body.ownerSub,
+            ownerEmail: body.ownerEmail,
+            ownerName: body.ownerName,
+            ownerPicture: body.ownerPicture,
+            csrfToken: generateRandomTokenHex(24),
+            createdAt: now,
+            freshAuthAt: now,
+            expiresAt: now + ttlSec * 1000,
+            revoked: false,
+            userAgentHash: body.userAgentHash,
+          };
+          await this.state.storage.put(`session:${body.sessionHash}`, session);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: body.ownerSub,
+            actorEmail: body.ownerEmail,
+            action: 'owner.session.created',
+            targetType: 'session',
+            targetId: body.sessionHash.slice(0, 12),
+            detail: body.subPinned
+              ? 'Owner authenticated via pinned Google sub'
+              : 'Owner authenticated via bootstrap email (OWNER_GOOGLE_SUB not pinned yet)',
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+          return jsonResponse({
+            ok: true,
+            session: {
+              ownerSub: session.ownerSub,
+              ownerEmail: session.ownerEmail,
+              ownerName: session.ownerName,
+              ownerPicture: session.ownerPicture,
+              csrfToken: session.csrfToken,
+              createdAt: session.createdAt,
+              freshAuthAt: session.freshAuthAt,
+              expiresAt: session.expiresAt,
+            },
+          });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/session/refresh-fresh-auth') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            ownerSub: string;
+            ownerEmail: string;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (check.session.ownerSub !== body.ownerSub) {
+            return jsonResponse({ error: 'owner_mismatch' }, 403);
+          }
+          const updated: AdminSessionRecord = {
+            ...check.session,
+            freshAuthAt: this.nowMs(),
+          };
+          await this.state.storage.put(`session:${body.sessionHash}`, updated);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: body.ownerSub,
+            actorEmail: body.ownerEmail,
+            action: 'owner.session.reauthenticated',
+            targetType: 'session',
+            targetId: body.sessionHash.slice(0, 12),
+            detail: 'Owner refreshed fresh authentication timestamp',
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+          return jsonResponse({ ok: true, freshAuthAt: updated.freshAuthAt });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/session/verify') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            requireCsrf?: boolean;
+            csrfToken?: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ valid: false, reason: check.reason }, 401);
+          }
+          if (body.requireCsrf) {
+            if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+              return jsonResponse({ valid: false, reason: 'invalid_csrf_token' }, 403);
+            }
+          }
+          return jsonResponse({
+            valid: true,
+            session: {
+              ownerSub: check.session.ownerSub,
+              ownerEmail: check.session.ownerEmail,
+              ownerName: check.session.ownerName,
+              ownerPicture: check.session.ownerPicture,
+              csrfToken: check.session.csrfToken,
+              createdAt: check.session.createdAt,
+              freshAuthAt: check.session.freshAuthAt,
+              expiresAt: check.session.expiresAt,
+            },
+          });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/logout') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            csrfToken?: string;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+            return jsonResponse({ error: 'invalid_csrf_token' }, 403);
+          }
+          const revokedRecord: AdminSessionRecord = {
+            ...check.session,
+            revoked: true,
+          };
+          await this.state.storage.put(`session:${body.sessionHash}`, revokedRecord);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: check.session.ownerSub,
+            actorEmail: check.session.ownerEmail,
+            action: 'owner.session.logout',
+            targetType: 'session',
+            targetId: body.sessionHash.slice(0, 12),
+            detail: 'Owner signed out and revoked session',
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+          return jsonResponse({ ok: true });
+        }
+
+        if (method === 'GET' && path === '/internal/admin/overview') {
+          const sessionHash = url.searchParams.get('sessionHash') ?? '';
+          const check = await this.getValidSession(sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+
+          const globalControl = await this.getGlobalState();
+          const deviceMap = await this.state.storage.list<DeviceRecord>({ prefix: 'device:' });
+          const accountMap = await this.state.storage.list<AccountRecord>({ prefix: 'account:' });
+          const auditMap = await this.state.storage.list<AuditEventRecord>({
+            prefix: 'audit:',
+            reverse: true,
+            limit: 120,
+          });
+
+          const devices = Array.from(deviceMap.values()).sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          );
+          const accounts = Array.from(accountMap.values()).sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          );
+          const auditLogs = Array.from(auditMap.values());
+
+          const stats = {
+            totalDevices: devices.length,
+            approvedDevices: devices.filter((d) => d.status === 'approved').length,
+            pendingDevices: devices.filter((d) => d.status === 'pending').length,
+            blockedDevices: devices.filter((d) => d.status === 'blocked').length,
+            rejectedDevices: devices.filter((d) => d.status === 'rejected').length,
+            totalAccounts: accounts.length,
+            approvedAccounts: accounts.filter((a) => a.status === 'approved').length,
+            pendingAccounts: accounts.filter((a) => a.status === 'pending').length,
+            revokedAccounts: accounts.filter((a) => a.status === 'revoked').length,
+            byPlatform: {
+              android: devices.filter((d) => d.platform === 'android').length,
+              windows: devices.filter((d) => d.platform === 'windows').length,
+              web: devices.filter((d) => d.platform === 'web').length,
+            },
+          };
+
+          const freshAuthMaxAgeMs =
+            parsePositiveInt(this.env.FRESH_AUTH_MAX_AGE_SECONDS, 300) * 1000;
+
+          return jsonResponse({
+            globalControl,
+            stats,
+            devices,
+            accounts,
+            auditLogs,
+            session: {
+              ownerSub: check.session.ownerSub,
+              ownerEmail: check.session.ownerEmail,
+              ownerName: check.session.ownerName,
+              ownerPicture: check.session.ownerPicture,
+              csrfToken: check.session.csrfToken,
+              createdAt: check.session.createdAt,
+              freshAuthAt: check.session.freshAuthAt,
+              freshAuthExpiresAt: check.session.freshAuthAt + freshAuthMaxAgeMs,
+              expiresAt: check.session.expiresAt,
+            },
+            serverTime: this.nowMs(),
+          });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/global') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            csrfToken?: string;
+            enabled: boolean;
+            reason?: string;
+            confirmationText?: string;
+            confirm?: boolean;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+            return jsonResponse({ error: 'invalid_csrf_token' }, 403);
+          }
+          if (typeof body.enabled !== 'boolean') {
+            return jsonResponse({ error: 'invalid_enabled_flag' }, 400);
+          }
+
+          const now = this.nowMs();
+          const freshAuthMaxAgeMs =
+            parsePositiveInt(this.env.FRESH_AUTH_MAX_AGE_SECONDS, 300) * 1000;
+
+          if (body.enabled === false) {
+            if (now - check.session.freshAuthAt > freshAuthMaxAgeMs) {
+              await this.appendAudit({
+                actorType: 'owner',
+                actorSub: check.session.ownerSub,
+                actorEmail: check.session.ownerEmail,
+                action: 'global.disable.rejected_stale_auth',
+                targetType: 'global',
+                targetId: 'appEnabled',
+                detail: 'Blocked global disable because fresh authentication window expired',
+                outcome: 'denied',
+                ipHash: body.ipHash,
+              });
+              return jsonResponse(
+                {
+                  error: 'reauth_required',
+                  message:
+                    'Disabling access globally requires fresh Google re-authentication within the last 5 minutes.',
+                },
+                401
+              );
+            }
+
+            if ((body.confirmationText ?? '').trim().toUpperCase() !== 'DISABLE ID STUDIO') {
+              return jsonResponse(
+                {
+                  error: 'confirmation_required',
+                  message: 'Type "DISABLE ID STUDIO" to confirm global access disablement.',
+                },
+                400
+              );
+            }
+          } else if (body.confirm !== true && (body.confirmationText ?? '').trim().toUpperCase() !== 'ENABLE ID STUDIO') {
+            return jsonResponse(
+              {
+                error: 'confirmation_required',
+                message: 'Explicit confirmation is required to change global access.',
+              },
+              400
+            );
+          }
+
+          const reason = sanitizeLabel(
+            body.reason,
+            240,
+            body.enabled ? 'Global access enabled by owner' : 'Global access disabled by owner'
+          );
+
+          const updatedGlobal: GlobalControlState = {
+            appEnabled: body.enabled,
+            updatedAt: new Date(now).toISOString(),
+            updatedBySub: check.session.ownerSub,
+            updatedByEmail: check.session.ownerEmail,
+            reason,
+          };
+
+          await this.state.storage.put('meta:global', updatedGlobal);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: check.session.ownerSub,
+            actorEmail: check.session.ownerEmail,
+            action: body.enabled ? 'global.access.enabled' : 'global.access.disabled',
+            targetType: 'global',
+            targetId: 'appEnabled',
+            detail: reason,
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+
+          return jsonResponse({ ok: true, globalControl: updatedGlobal });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/device/action') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            csrfToken?: string;
+            installationId: string;
+            action: 'approve' | 'reject' | 'block' | 'restore';
+            reason?: string;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+            return jsonResponse({ error: 'invalid_csrf_token' }, 403);
+          }
+
+          if (!body.installationId || !INSTALLATION_ID_REGEX.test(body.installationId)) {
+            return jsonResponse({ error: 'invalid_installation_id' }, 400);
+          }
+
+          const deviceKey = `device:${body.installationId}`;
+          const device = await this.state.storage.get<DeviceRecord>(deviceKey);
+          if (!device) {
+            return jsonResponse({ error: 'device_not_found' }, 404);
+          }
+
+          let nextStatus: DeviceStatus;
+          if (body.action === 'approve') {
+            if (device.status !== 'pending' && device.status !== 'rejected') {
+              return jsonResponse(
+                { error: 'invalid_transition', message: `Cannot approve device in ${device.status} state.` },
+                409
+              );
+            }
+            nextStatus = 'approved';
+          } else if (body.action === 'reject') {
+            if (device.status !== 'pending') {
+              return jsonResponse(
+                { error: 'invalid_transition', message: `Cannot reject device in ${device.status} state.` },
+                409
+              );
+            }
+            nextStatus = 'rejected';
+          } else if (body.action === 'block') {
+            if (device.status === 'blocked') {
+              return jsonResponse({ ok: true, device });
+            }
+            nextStatus = 'blocked';
+          } else if (body.action === 'restore') {
+            if (device.status !== 'blocked' && device.status !== 'rejected') {
+              return jsonResponse(
+                { error: 'invalid_transition', message: `Cannot restore device in ${device.status} state.` },
+                409
+              );
+            }
+            nextStatus = 'approved';
+          } else {
+            return jsonResponse({ error: 'invalid_action' }, 400);
+          }
+
+          const nowIso = new Date(this.nowMs()).toISOString();
+          const reason = sanitizeLabel(
+            body.reason,
+            240,
+            `Device ${body.action} by ${check.session.ownerEmail}`
+          );
+          const updatedDevice: DeviceRecord = {
+            ...device,
+            status: nextStatus,
+            updatedAt: nowIso,
+            statusReason: reason,
+            ...(nextStatus !== 'approved' ? { leaseExpiresAt: null } : {}),
+          };
+
+          await this.state.storage.put(deviceKey, updatedDevice);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: check.session.ownerSub,
+            actorEmail: check.session.ownerEmail,
+            action: `device.${body.action}`,
+            targetType: 'device',
+            targetId: device.installationId,
+            detail: `${device.platform} (${device.deviceLabel}) -> ${nextStatus}: ${reason}`,
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+
+          return jsonResponse({ ok: true, device: updatedDevice });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/account/action') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            csrfToken?: string;
+            googleSub: string;
+            action: 'approve' | 'revoke' | 'restore';
+            reason?: string;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+            return jsonResponse({ error: 'invalid_csrf_token' }, 403);
+          }
+
+          if (!body.googleSub || typeof body.googleSub !== 'string') {
+            return jsonResponse({ error: 'invalid_google_sub' }, 400);
+          }
+
+          const accountKey = `account:${body.googleSub}`;
+          const account = await this.state.storage.get<AccountRecord>(accountKey);
+          if (!account) {
+            return jsonResponse({ error: 'account_not_found' }, 404);
+          }
+
+          let nextStatus: AccountStatus;
+          if (body.action === 'approve') {
+            nextStatus = 'approved';
+          } else if (body.action === 'revoke') {
+            nextStatus = 'revoked';
+          } else if (body.action === 'restore') {
+            if (account.status !== 'revoked') {
+              return jsonResponse(
+                { error: 'invalid_transition', message: `Cannot restore account in ${account.status} state.` },
+                409
+              );
+            }
+            nextStatus = 'approved';
+          } else {
+            return jsonResponse({ error: 'invalid_action' }, 400);
+          }
+
+          const nowIso = new Date(this.nowMs()).toISOString();
+          const reason = sanitizeLabel(
+            body.reason,
+            240,
+            `Account ${body.action} by ${check.session.ownerEmail}`
+          );
+          const updatedAccount: AccountRecord = {
+            ...account,
+            status: nextStatus,
+            updatedAt: nowIso,
+            statusReason: reason,
+          };
+
+          await this.state.storage.put(accountKey, updatedAccount);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: check.session.ownerSub,
+            actorEmail: check.session.ownerEmail,
+            action: `account.${body.action}`,
+            targetType: 'account',
+            targetId: account.googleSub,
+            detail: `${account.email} -> ${nextStatus}: ${reason}`,
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+
+          return jsonResponse({ ok: true, account: updatedAccount });
+        }
+
+        if (method === 'POST' && path === '/internal/client/register') {
+          const body = (await request.json()) as {
+            installationId?: string;
+            platform?: PlatformType;
+            deviceLabel?: string;
+            osVersion?: string;
+            appVersion?: string;
+            publicKeyJwk?: unknown;
+            verifiedAccount?: {
+              sub: string;
+              email: string;
+              name: string;
+            } | null;
+            ipHash: string;
+          };
+
+          if (!body.installationId || !INSTALLATION_ID_REGEX.test(body.installationId)) {
+            return jsonResponse(
+              { error: 'invalid_installation_id', message: 'installationId must be a valid 16-128 char identifier.' },
+              400
+            );
+          }
+          if (!body.platform || !VALID_PLATFORMS.has(body.platform)) {
+            return jsonResponse(
+              { error: 'invalid_platform', message: 'platform must be android, windows, or web.' },
+              400
+            );
+          }
+
+          let validatedJwk: JsonWebKey;
+          try {
+            validatedJwk = validateEcdsaP256Jwk(body.publicKeyJwk);
+          } catch (err) {
+            return jsonResponse(
+              {
+                error: 'invalid_public_key',
+                message: err instanceof Error ? err.message : 'Invalid ECDSA P-256 public key.',
+              },
+              400
+            );
+          }
+
+          const nowIso = new Date(this.nowMs()).toISOString();
+          const deviceKey = `device:${body.installationId}`;
+          const existingDevice = await this.state.storage.get<DeviceRecord>(deviceKey);
+
+          if (existingDevice) {
+            const existingFp = canonicalJwkFingerprint(existingDevice.publicKeyJwk);
+            const incomingFp = canonicalJwkFingerprint(validatedJwk);
+            if (existingFp !== incomingFp) {
+              await this.appendAudit({
+                actorType: 'client',
+                actorSub: body.verifiedAccount?.sub ?? body.installationId,
+                actorEmail: body.verifiedAccount?.email ?? 'unauthenticated',
+                action: 'client.register.key_mismatch',
+                targetType: 'device',
+                targetId: body.installationId,
+                detail: 'Rejected re-registration attempting to change device public key',
+                outcome: 'denied',
+                ipHash: body.ipHash,
+              });
+              return jsonResponse(
+                {
+                  error: 'public_key_mismatch',
+                  message: 'Registered installationId already binds a different cryptographic public key.',
+                },
+                409
+              );
+            }
+          }
+
+          // Track verified Google account in DO if provided (never trusting unverified client fields)
+          let accountRecord: AccountRecord | null = null;
+          if (body.verifiedAccount?.sub) {
+            const accountKey = `account:${body.verifiedAccount.sub}`;
+            const existingAccount = await this.state.storage.get<AccountRecord>(accountKey);
+            if (existingAccount) {
+              accountRecord = {
+                ...existingAccount,
+                email: body.verifiedAccount.email,
+                displayName: sanitizeLabel(body.verifiedAccount.name, 120, existingAccount.displayName),
+                lastSeenAt: nowIso,
+                updatedAt: nowIso,
+              };
+            } else {
+              accountRecord = {
+                accountId: `acct_${generateRandomTokenHex(8)}`,
+                googleSub: body.verifiedAccount.sub,
+                email: body.verifiedAccount.email,
+                displayName: sanitizeLabel(body.verifiedAccount.name, 120, body.verifiedAccount.email),
+                status: 'pending',
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                lastSeenAt: nowIso,
+                statusReason: 'Awaiting owner approval',
+              };
+            }
+            await this.state.storage.put(accountKey, accountRecord);
+          }
+
+          const deviceLabel = sanitizeLabel(
+            body.deviceLabel,
+            100,
+            `${body.platform.toUpperCase()} Device`
+          );
+          const osVersion = sanitizeLabel(body.osVersion, 60, 'unknown');
+          const appVersion = sanitizeLabel(body.appVersion, 40, 'unknown');
+
+          // CRITICAL: Always place unknown devices into `pending` (never trust client `approved` claims).
+          const deviceRecord: DeviceRecord = existingDevice
+            ? {
+                ...existingDevice,
+                deviceLabel,
+                osVersion,
+                appVersion,
+                linkedAccountSub: accountRecord?.googleSub ?? existingDevice.linkedAccountSub,
+                accountEmail: accountRecord?.email ?? existingDevice.accountEmail,
+                updatedAt: nowIso,
+              }
+            : {
+                installationId: body.installationId,
+                platform: body.platform,
+                deviceLabel,
+                osVersion,
+                appVersion,
+                publicKeyJwk: validatedJwk,
+                status: 'pending',
+                linkedAccountSub: accountRecord?.googleSub ?? null,
+                accountEmail: accountRecord?.email ?? null,
+                registeredAt: nowIso,
+                updatedAt: nowIso,
+                lastSeenAt: null,
+                lastChallengeAt: null,
+                leaseExpiresAt: null,
+                statusReason: 'Awaiting owner approval',
+              };
+
+          await this.state.storage.put(deviceKey, deviceRecord);
+          const challenge = await this.issueChallengeForDevice(deviceRecord.installationId);
+          const globalControl = await this.getGlobalState();
+
+          if (!existingDevice) {
+            await this.appendAudit({
+              actorType: 'client',
+              actorSub: accountRecord?.googleSub ?? deviceRecord.installationId,
+              actorEmail: accountRecord?.email ?? 'unauthenticated',
+              action: 'client.device.registered',
+              targetType: 'device',
+              targetId: deviceRecord.installationId,
+              detail: `Registered ${deviceRecord.platform} (${deviceRecord.deviceLabel}) in pending state`,
+              outcome: 'allowed',
+              ipHash: body.ipHash,
+            });
+          }
+
+          return jsonResponse({
+            installationId: deviceRecord.installationId,
+            status: deviceRecord.status,
+            accountStatus: accountRecord?.status ?? null,
+            globalAppEnabled: globalControl.appEnabled,
+            challenge: {
+              challengeId: challenge.challengeId,
+              nonce: challenge.nonce,
+              signingPayload: challenge.signingPayload,
+              expiresAt: challenge.expiresAt,
+            },
+          });
+        }
+
+        if (method === 'POST' && path === '/internal/client/challenge') {
+          const body = (await request.json()) as {
+            installationId?: string;
+          };
+          if (!body.installationId || !INSTALLATION_ID_REGEX.test(body.installationId)) {
+            return jsonResponse({ error: 'invalid_installation_id' }, 400);
+          }
+          const device = await this.state.storage.get<DeviceRecord>(`device:${body.installationId}`);
+          if (!device) {
+            return jsonResponse({ error: 'device_not_registered' }, 404);
+          }
+          const challenge = await this.issueChallengeForDevice(device.installationId);
+          return jsonResponse({
+            challengeId: challenge.challengeId,
+            nonce: challenge.nonce,
+            signingPayload: challenge.signingPayload,
+            expiresAt: challenge.expiresAt,
+          });
+        }
+
+        if (method === 'POST' && path === '/internal/client/authorize') {
+          const body = (await request.json()) as {
+            installationId?: string;
+            challengeId?: string;
+            signature?: string;
+            verifiedAccount?: {
+              sub: string;
+              email: string;
+              name: string;
+            } | null;
+            ipHash: string;
+          };
+
+          if (!body.installationId || !INSTALLATION_ID_REGEX.test(body.installationId)) {
+            return jsonResponse({ authorized: false, error: 'invalid_installation_id' }, 400);
+          }
+          if (!body.challengeId || !body.signature) {
+            return jsonResponse(
+              { authorized: false, error: 'missing_challenge_signature' },
+              400
+            );
+          }
+
+          const deviceKey = `device:${body.installationId}`;
+          const device = await this.state.storage.get<DeviceRecord>(deviceKey);
+          if (!device) {
+            return jsonResponse({ authorized: false, error: 'device_not_registered' }, 404);
+          }
+
+          const challengeKey = `challenge:${body.challengeId}`;
+          const challenge = await this.state.storage.get<ChallengeRecord>(challengeKey);
+          if (!challenge || challenge.installationId !== device.installationId) {
+            return jsonResponse({ authorized: false, error: 'challenge_not_found' }, 401);
+          }
+          if (challenge.used) {
+            await this.appendAudit({
+              actorType: 'client',
+              actorSub: device.linkedAccountSub ?? device.installationId,
+              actorEmail: device.accountEmail ?? 'unauthenticated',
+              action: 'client.authorize.challenge_replay',
+              targetType: 'device',
+              targetId: device.installationId,
+              detail: 'Rejected replayed client challenge signature',
+              outcome: 'denied',
+              ipHash: body.ipHash,
+            });
+            return jsonResponse({ authorized: false, error: 'challenge_already_used' }, 401);
+          }
+
+          const now = this.nowMs();
+          if (now > challenge.expiresAt) {
+            await this.state.storage.delete(challengeKey);
+            return jsonResponse({ authorized: false, error: 'challenge_expired' }, 401);
+          }
+
+          // Mark single-use BEFORE evaluating signature to prevent replay races
+          await this.state.storage.put(challengeKey, { ...challenge, used: true });
+
+          const sigOk = await verifyClientChallengeSignature({
+            publicKeyJwk: device.publicKeyJwk,
+            signingPayload: challenge.signingPayload,
+            signatureBase64Url: body.signature,
+          });
+          if (!sigOk) {
+            await this.appendAudit({
+              actorType: 'client',
+              actorSub: device.linkedAccountSub ?? device.installationId,
+              actorEmail: device.accountEmail ?? 'unauthenticated',
+              action: 'client.authorize.invalid_signature',
+              targetType: 'device',
+              targetId: device.installationId,
+              detail: 'Client proof-of-possession signature verification failed',
+              outcome: 'denied',
+              ipHash: body.ipHash,
+            });
+            return jsonResponse({ authorized: false, error: 'invalid_device_signature' }, 401);
+          }
+
+          const nowIso = new Date(now).toISOString();
+
+          // If verified Google ID token was provided, check identity consistency
+          let effectiveSub = device.linkedAccountSub;
+          if (body.verifiedAccount?.sub) {
+            if (device.linkedAccountSub && device.linkedAccountSub !== body.verifiedAccount.sub) {
+              return jsonResponse({ authorized: false, error: 'account_mismatch' }, 403);
+            }
+            effectiveSub = body.verifiedAccount.sub;
+          }
+
+          const account = effectiveSub
+            ? await this.state.storage.get<AccountRecord>(`account:${effectiveSub}`)
+            : undefined;
+          const globalControl = await this.getGlobalState();
+
+          if (!globalControl.appEnabled) {
+            await this.state.storage.put(deviceKey, {
+              ...device,
+              lastSeenAt: nowIso,
+              lastChallengeAt: nowIso,
+            });
+            await this.appendAudit({
+              actorType: 'client',
+              actorSub: effectiveSub ?? device.installationId,
+              actorEmail: account?.email ?? device.accountEmail ?? 'unauthenticated',
+              action: 'client.authorize.denied',
+              targetType: 'device',
+              targetId: device.installationId,
+              detail: 'Denied authorization: global application access disabled',
+              outcome: 'denied',
+              ipHash: body.ipHash,
+            });
+            return jsonResponse(
+              {
+                authorized: false,
+                code: 'global_disabled',
+                message: globalControl.reason || 'ID STUDIO access is globally disabled by owner.',
+              },
+              403
+            );
+          }
+
+          if (device.status !== 'approved') {
+            await this.state.storage.put(deviceKey, {
+              ...device,
+              lastSeenAt: nowIso,
+              lastChallengeAt: nowIso,
+            });
+            await this.appendAudit({
+              actorType: 'client',
+              actorSub: effectiveSub ?? device.installationId,
+              actorEmail: account?.email ?? device.accountEmail ?? 'unauthenticated',
+              action: 'client.authorize.denied',
+              targetType: 'device',
+              targetId: device.installationId,
+              detail: `Denied authorization: device status is ${device.status}`,
+              outcome: 'denied',
+              ipHash: body.ipHash,
+            });
+            return jsonResponse(
+              {
+                authorized: false,
+                code: `device_${device.status}`,
+                message: `Device is currently ${device.status}.`,
+              },
+              403
+            );
+          }
+
+          if (!account || account.status !== 'approved') {
+            const acctCode = account ? `account_${account.status}` : 'account_required';
+            await this.state.storage.put(deviceKey, {
+              ...device,
+              lastSeenAt: nowIso,
+              lastChallengeAt: nowIso,
+            });
+            await this.appendAudit({
+              actorType: 'client',
+              actorSub: effectiveSub ?? device.installationId,
+              actorEmail: account?.email ?? device.accountEmail ?? 'unauthenticated',
+              action: 'client.authorize.denied',
+              targetType: 'device',
+              targetId: device.installationId,
+              detail: `Denied authorization: ${acctCode}`,
+              outcome: 'denied',
+              ipHash: body.ipHash,
+            });
+            return jsonResponse(
+              {
+                authorized: false,
+                code: acctCode,
+                message: account
+                  ? `Linked Google account is ${account.status}.`
+                  : 'An approved Google account is required.',
+              },
+              403
+            );
+          }
+
+          const leaseTtlSec = parsePositiveInt(this.env.LEASE_TTL_SECONDS, 86400);
+          const offlineGraceMaxSec = parsePositiveInt(this.env.OFFLINE_GRACE_MAX_SECONDS, 259200);
+          const leaseExpiresAtMs = now + leaseTtlSec * 1000;
+
+          const leasePayload: SignedLeasePayload = {
+            version: 1,
+            installationId: device.installationId,
+            platform: device.platform,
+            accountSub: account.googleSub,
+            issuedAt: now,
+            expiresAt: leaseExpiresAtMs,
+            offlineGraceMaxSeconds: offlineGraceMaxSec,
+            appEnabled: true,
+          };
+
+          let leaseToken: string;
+          let leaseAlg: 'ES256' | 'HS256';
+          let leasePublicKeyJwk: JsonWebKey | null = null;
+
+          const privateJwk = (this.env.LEASE_SIGNING_PRIVATE_JWK ?? '').trim();
+          if (privateJwk && !privateJwk.toUpperCase().startsWith('REPLACE_WITH_')) {
+            leaseToken = await signAsymmetricLeasePayload(leasePayload, privateJwk);
+            leaseAlg = 'ES256';
+            leasePublicKeyJwk = extractPublicJwkFromPrivateJwk(privateJwk);
+          } else {
+            const leaseSecret = this.env.LEASE_SIGNING_SECRET ?? '';
+            leaseToken = await signLeasePayload(leasePayload, leaseSecret);
+            leaseAlg = 'HS256';
+          }
+
+          await this.state.storage.put(deviceKey, {
+            ...device,
+            linkedAccountSub: account.googleSub,
+            accountEmail: account.email,
+            lastSeenAt: nowIso,
+            lastChallengeAt: nowIso,
+            leaseExpiresAt: new Date(leaseExpiresAtMs).toISOString(),
+            updatedAt: nowIso,
+          });
+          await this.state.storage.put(`account:${account.googleSub}`, {
+            ...account,
+            lastSeenAt: nowIso,
+          });
+          await this.appendAudit({
+            actorType: 'client',
+            actorSub: account.googleSub,
+            actorEmail: account.email,
+            action: 'client.authorize.issued_lease',
+            targetType: 'device',
+            targetId: device.installationId,
+            detail: `Issued ${leaseTtlSec}s ${leaseAlg} lease for ${device.platform} (${device.deviceLabel})`,
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+
+          return jsonResponse({
+            authorized: true,
+            code: 'authorized',
+            leaseAlg,
+            leaseToken,
+            lease: leasePayload,
+            leasePublicKeyJwk,
+            serverTime: now,
+          });
+        }
+
+        return jsonResponse({ error: 'internal_not_found' }, 404);
+      } catch (err) {
+        return jsonResponse(
+          {
+            error: 'internal_error',
+            message: err instanceof Error ? err.message : 'Unexpected Durable Object error.',
+          },
+          500
+        );
+      }
+    });
+  }
+}
