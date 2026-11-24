@@ -834,17 +834,31 @@ export class OwnerControlDurableObject {
           const osVersion = sanitizeLabel(body.osVersion, 60, 'unknown');
           const appVersion = sanitizeLabel(body.appVersion, 40, 'unknown');
 
+          // CRITICAL: Never allow unauthenticated /register calls (before challenge signature proof)
+          // to alter linkedAccountSub to a different account or mutate blocked/rejected device records.
+          const isBlockedOrRejected =
+            existingDevice?.status === 'blocked' || existingDevice?.status === 'rejected';
+          const isMismatchedAccount = Boolean(
+            existingDevice?.linkedAccountSub &&
+              accountRecord?.googleSub &&
+              existingDevice.linkedAccountSub !== accountRecord.googleSub
+          );
+
           // CRITICAL: Always place unknown devices into `pending` (never trust client `approved` claims).
           const deviceRecord: DeviceRecord = existingDevice
-            ? {
-                ...existingDevice,
-                deviceLabel,
-                osVersion,
-                appVersion,
-                linkedAccountSub: accountRecord?.googleSub ?? existingDevice.linkedAccountSub,
-                accountEmail: accountRecord?.email ?? existingDevice.accountEmail,
-                updatedAt: nowIso,
-              }
+            ? isBlockedOrRejected || isMismatchedAccount
+              ? existingDevice
+              : {
+                  ...existingDevice,
+                  deviceLabel,
+                  osVersion,
+                  appVersion,
+                  linkedAccountSub: existingDevice.linkedAccountSub ?? accountRecord?.googleSub ?? null,
+                  accountEmail: existingDevice.linkedAccountSub
+                    ? existingDevice.accountEmail
+                    : accountRecord?.email ?? existingDevice.accountEmail,
+                  updatedAt: nowIso,
+                }
             : {
                 installationId: body.installationId,
                 platform: body.platform,
@@ -863,7 +877,9 @@ export class OwnerControlDurableObject {
                 statusReason: 'Awaiting owner approval',
               };
 
-          await this.state.storage.put(deviceKey, deviceRecord);
+          if (!existingDevice || (!isBlockedOrRejected && !isMismatchedAccount)) {
+            await this.state.storage.put(deviceKey, deviceRecord);
+          }
           const challenge = await this.issueChallengeForDevice(deviceRecord.installationId);
           const globalControl = await this.getGlobalState();
 
@@ -995,13 +1011,32 @@ export class OwnerControlDurableObject {
 
           const nowIso = new Date(now).toISOString();
 
-          // If verified Google ID token was provided, check identity consistency
+          // If verified Google ID token was provided, check identity consistency AFTER signature proof-of-possession
           let effectiveSub = device.linkedAccountSub;
           if (body.verifiedAccount?.sub) {
             if (device.linkedAccountSub && device.linkedAccountSub !== body.verifiedAccount.sub) {
-              return jsonResponse({ authorized: false, error: 'account_mismatch' }, 403);
+              if (device.status === 'pending') {
+                effectiveSub = body.verifiedAccount.sub;
+                await this.state.storage.put(deviceKey, {
+                  ...device,
+                  linkedAccountSub: body.verifiedAccount.sub,
+                  accountEmail: body.verifiedAccount.email,
+                  updatedAt: nowIso,
+                });
+              } else {
+                return jsonResponse(
+                  {
+                    authorized: false,
+                    code: 'account_mismatch',
+                    error: 'account_mismatch',
+                    message: 'This device is bound to a different Google account.',
+                  },
+                  403
+                );
+              }
+            } else {
+              effectiveSub = body.verifiedAccount.sub;
             }
-            effectiveSub = body.verifiedAccount.sub;
           }
 
           const account = effectiveSub

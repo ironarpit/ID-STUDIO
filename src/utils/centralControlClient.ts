@@ -55,6 +55,17 @@ interface StoredProfileState {
 
 const VAULT_PROFILE_KEY = 'profile_v1';
 const VAULT_LEASE_KEY = 'lease_v1';
+const ONLINE_REVALIDATE_INTERVAL_MS = 30 * 60 * 1000;
+const AUTHORITATIVE_DENIAL_CODES = new Set([
+  'global_disabled',
+  'device_blocked',
+  'device_rejected',
+  'device_pending',
+  'account_pending',
+  'account_revoked',
+  'account_required',
+  'account_mismatch',
+]);
 
 class NetworkUnavailableError extends Error {
   constructor(message: string) {
@@ -161,8 +172,8 @@ export class CentralControlClient {
       );
     }
 
-    if (response.status >= 502 && response.status <= 504) {
-      throw new NetworkUnavailableError(`Server temporarily unreachable (${response.status}).`);
+    if (response.status === 429 || response.status >= 500) {
+      throw new NetworkUnavailableError(`Server temporarily unavailable (${response.status}).`);
     }
 
     const data = (await response.json().catch(() => ({}))) as T;
@@ -484,8 +495,16 @@ export class CentralControlClient {
       };
     }
 
-    // Authoritative server denial (403 / 401 explicit code)
+    // Distinguish authoritative policy denials from transient/retryable challenge errors
     const serverCode = authRes.data.code || authRes.data.error || 'access_denied';
+    if (
+      authRes.status !== 403 &&
+      !AUTHORITATIVE_DENIAL_CODES.has(serverCode) &&
+      (serverCode === 'challenge_expired' || serverCode === 'challenge_already_used')
+    ) {
+      throw new NetworkUnavailableError('Authorization challenge expired; retry check when ready.');
+    }
+
     const serverMsg =
       authRes.data.message ||
       (serverCode === 'device_pending'
@@ -498,33 +517,38 @@ export class CentralControlClient {
               ? 'ID STUDIO access has been disabled globally by the owner.'
               : 'Authorization denied.');
 
-    await this.saveProfile({
-      ...params.profile,
-      registered: true,
-      lastServerCode: serverCode,
-      lastServerMessage: serverMsg,
-    });
+    const isAuthoritativePolicyDenial =
+      authRes.status === 403 || AUTHORITATIVE_DENIAL_CODES.has(serverCode);
 
-    const existingSnap = await this.loadLeaseSnapshot();
-    const isPending = serverCode === 'device_pending' || serverCode === 'account_pending';
-    if (existingSnap) {
-      await this.saveLeaseSnapshot({
-        ...existingSnap,
-        explicitRevocationCode: isPending ? null : serverCode,
-        explicitRevocationMessage: isPending ? null : serverMsg,
+    if (isAuthoritativePolicyDenial) {
+      await this.saveProfile({
+        ...params.profile,
+        registered: true,
+        lastServerCode: serverCode,
+        lastServerMessage: serverMsg,
       });
-    } else if (!isPending) {
-      await this.saveLeaseSnapshot({
-        installationId: params.identity.installationId,
-        accountEmail: params.profile.accountEmail,
-        accountName: params.profile.accountName,
-        leaseToken: '',
-        leasePublicKeyJwk: this.config.pinnedLeasePublicKeyJwk ?? { kty: 'EC', crv: 'P-256' },
-        lastVerifiedServerTimeMs: now,
-        highestObservedWallMs: now,
-        explicitRevocationCode: serverCode,
-        explicitRevocationMessage: serverMsg,
-      });
+
+      const existingSnap = await this.loadLeaseSnapshot();
+      const isPending = serverCode === 'device_pending' || serverCode === 'account_pending';
+      if (existingSnap) {
+        await this.saveLeaseSnapshot({
+          ...existingSnap,
+          explicitRevocationCode: isPending ? null : serverCode,
+          explicitRevocationMessage: isPending ? null : serverMsg,
+        });
+      } else if (!isPending) {
+        await this.saveLeaseSnapshot({
+          installationId: params.identity.installationId,
+          accountEmail: params.profile.accountEmail,
+          accountName: params.profile.accountName,
+          leaseToken: '',
+          leasePublicKeyJwk: this.config.pinnedLeasePublicKeyJwk ?? null,
+          lastVerifiedServerTimeMs: now,
+          highestObservedWallMs: now,
+          explicitRevocationCode: serverCode,
+          explicitRevocationMessage: serverMsg,
+        });
+      }
     }
 
     return {
@@ -601,7 +625,7 @@ export class CentralControlClient {
       return this.evaluateOfflineFallback(identity, profile, snapshot);
     }
 
-    // Online check: always refresh if forceOnlineRefresh, or revoked, or lease within 2h of expiry or expired
+    // Online check: always refresh if forceOnlineRefresh, revoked, >30m since last server check, or lease within 2h of expiry
     const now = this.nowMs();
     if (!options?.forceOnlineRefresh && snapshot && !snapshot.explicitRevocationCode) {
       const cachedCheck = await evaluateCachedAuthorizationState({
@@ -611,12 +635,23 @@ export class CentralControlClient {
         defaultOfflineGraceMaxMs: this.config.offlineGraceMaxMs,
         nowMs: now,
       });
+      const recentlyVerifiedOnline =
+        snapshot.lastVerifiedServerTimeMs > 0 &&
+        now >= snapshot.lastVerifiedServerTimeMs &&
+        now - snapshot.lastVerifiedServerTimeMs < ONLINE_REVALIDATE_INTERVAL_MS;
       if (
+        recentlyVerifiedOnline &&
         cachedCheck.valid &&
         cachedCheck.mode === 'active_lease' &&
         cachedCheck.leaseExpiresAtMs &&
         cachedCheck.leaseExpiresAtMs - now > 2 * 60 * 60 * 1000
       ) {
+        if (now > snapshot.highestObservedWallMs) {
+          await this.saveLeaseSnapshot({
+            ...snapshot,
+            highestObservedWallMs: now,
+          });
+        }
         return {
           screen: 'authorized',
           enforcementActive: true,

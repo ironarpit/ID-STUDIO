@@ -312,6 +312,20 @@ export async function runDesktopPkceOAuthFlow(params: {
   if (!workerBase && !params.exchangeFn) {
     throw new Error('Central Control backend URL is not configured for OAuth code exchange.');
   }
+  if (workerBase) {
+    let parsedWorker: URL;
+    try {
+      parsedWorker = new URL(workerBase);
+    } catch {
+      throw new Error('Central Control backend URL is malformed.');
+    }
+    const isLoopbackHttp =
+      parsedWorker.protocol === 'http:' &&
+      (parsedWorker.hostname === '127.0.0.1' || parsedWorker.hostname === 'localhost');
+    if (parsedWorker.protocol !== 'https:' && !isLoopbackHttp) {
+      throw new Error('Central Control backend URL must use HTTPS.');
+    }
+  }
 
   const pkce = createPkceChallengePair();
   const timeoutMs = params.timeoutMs ?? 180_000;

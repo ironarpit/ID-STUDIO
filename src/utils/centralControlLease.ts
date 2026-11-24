@@ -14,7 +14,7 @@ export interface CachedAuthorizationSnapshot {
   accountEmail: string;
   accountName: string;
   leaseToken: string;
-  leasePublicKeyJwk: JsonWebKey;
+  leasePublicKeyJwk: JsonWebKey | null;
   lastVerifiedServerTimeMs: number;
   highestObservedWallMs: number;
   explicitRevocationCode?: string | null;
@@ -206,6 +206,16 @@ export async function evaluateCachedAuthorizationState(params: {
           ? 'installation_mismatch'
           : 'invalid_signature',
       message: msg,
+    };
+  }
+
+  if (nowMs + BACKWARDS_CLOCK_SKEW_TOLERANCE_MS < payload.issuedAt) {
+    return {
+      valid: false,
+      mode: 'invalid',
+      reasonCode: 'clock_tampered',
+      message:
+        'Device system clock precedes signed lease issuance time. Connect to the internet to revalidate authorization.',
     };
   }
 

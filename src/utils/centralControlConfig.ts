@@ -78,10 +78,22 @@ export function getCentralControlConfig(options?: {
       ? graceHoursRaw
       : DEFAULT_OFFLINE_GRACE_HOURS;
 
-  const workerBaseUrl =
+  const rawWorkerBase =
     typeof env.VITE_OWNER_CONTROL_URL === 'string'
       ? env.VITE_OWNER_CONTROL_URL.trim().replace(/\/+$/, '')
       : '';
+  const workerBaseUrl = (() => {
+    if (!rawWorkerBase) return '';
+    try {
+      const parsed = new URL(rawWorkerBase);
+      const isLoopbackHttp =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+      return parsed.protocol === 'https:' || isLoopbackHttp ? parsed.toString().replace(/\/+$/, '') : '';
+    } catch {
+      return '';
+    }
+  })();
 
   return {
     enabledByReleaseFlag,

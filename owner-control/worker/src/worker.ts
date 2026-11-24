@@ -95,6 +95,15 @@ function getAllowedOrigins(env: WorkerEnv, requestUrl: URL): Set<string> {
   return allowed;
 }
 
+const NATIVE_CLIENT_ALLOWED_ORIGINS = new Set<string>([
+  'https://localhost',
+  'http://localhost',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'capacitor://localhost',
+  'app://idstudio',
+]);
+
 function isOriginAllowed(request: Request, env: WorkerEnv): { ok: boolean; corsOrigin: string | null } {
   const requestUrl = new URL(request.url);
   const allowed = getAllowedOrigins(env, requestUrl);
@@ -124,6 +133,26 @@ function isOriginAllowed(request: Request, env: WorkerEnv): { ok: boolean; corsO
   // Non-browser direct callers (integration tests / curl without Origin) are allowed for Origin check;
   // session cookie + CSRF header still gate authenticated browser/admin routes.
   return { ok: true, corsOrigin: null };
+}
+
+function isClientOriginAllowed(
+  request: Request,
+  env: WorkerEnv
+): { ok: boolean; corsOrigin: string | null } {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) {
+    return { ok: true, corsOrigin: null };
+  }
+  const normalizedOrigin = originHeader.trim();
+  if (NATIVE_CLIENT_ALLOWED_ORIGINS.has(normalizedOrigin)) {
+    return { ok: true, corsOrigin: normalizedOrigin };
+  }
+  const requestUrl = new URL(request.url);
+  const dashboardAllowed = getAllowedOrigins(env, requestUrl);
+  if (dashboardAllowed.has(normalizedOrigin)) {
+    return { ok: true, corsOrigin: normalizedOrigin };
+  }
+  return { ok: false, corsOrigin: null };
 }
 
 function parseCookieHeader(cookieHeader: string | null, targetName: string): string | null {
@@ -168,16 +197,25 @@ async function computeUserAgentHash(request: Request): Promise<string> {
   return (await sha256Hex(`ua:${ua}`)).slice(0, 16);
 }
 
-function applySecurityHeaders(response: Response, corsOrigin: string | null): Response {
+function applySecurityHeaders(
+  response: Response,
+  corsOrigin: string | null,
+  options?: { allowCredentials?: boolean }
+): Response {
   const headers = new Headers(response.headers);
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('X-Frame-Options', 'DENY');
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set('Cache-Control', 'no-store');
   if (corsOrigin) {
+    const allowCredentials = options?.allowCredentials !== false;
     headers.set('Access-Control-Allow-Origin', corsOrigin);
-    headers.set('Access-Control-Allow-Credentials', 'true');
-    headers.set('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token');
+    if (allowCredentials) {
+      headers.set('Access-Control-Allow-Credentials', 'true');
+      headers.set('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token');
+    } else {
+      headers.set('Access-Control-Allow-Headers', 'Content-Type');
+    }
     headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     headers.set('Vary', 'Origin');
   }
@@ -252,13 +290,21 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
         });
       }
 
-      const originCheck = isOriginAllowed(request, env);
+      const isClientRoute = path === '/api/health' || path.startsWith('/api/client/');
+      const originCheck = isClientRoute
+        ? isClientOriginAllowed(request, env)
+        : isOriginAllowed(request, env);
+      const securityHeadersOpts = { allowCredentials: !isClientRoute };
 
       if (method === 'OPTIONS') {
         if (!originCheck.ok) {
           return applySecurityHeaders(apiJson({ error: 'origin_not_allowed' }, 403), null);
         }
-        return applySecurityHeaders(new Response(null, { status: 204 }), originCheck.corsOrigin);
+        return applySecurityHeaders(
+          new Response(null, { status: 204 }),
+          originCheck.corsOrigin,
+          securityHeadersOpts
+        );
       }
 
       const isAdminRoute = path.startsWith('/api/admin/');
@@ -279,7 +325,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
               service: 'id-studio-owner-control',
               phase: 'phase-4-client-integration',
             }),
-            originCheck.corsOrigin
+            originCheck.corsOrigin,
+            securityHeadersOpts
           );
         }
 
@@ -322,7 +369,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                 windows: desktopClientId,
               },
             }),
-            originCheck.corsOrigin
+            originCheck.corsOrigin,
+            securityHeadersOpts
           );
         }
 
@@ -734,7 +782,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                   429,
                   { 'Retry-After': String(rl.retryAfterSeconds) }
                 ),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
@@ -749,7 +798,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             } catch {
               return applySecurityHeaders(
                 apiJson({ error: 'invalid_json' }, 400),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
@@ -759,7 +809,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                   { error: 'missing_oauth_parameters', message: 'code, codeVerifier, and redirectUri are required.' },
                   400
                 ),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
@@ -769,7 +820,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                   { error: 'invalid_redirect_uri', message: 'Only loopback http://127.0.0.1:<port>/oauth2callback redirects are allowed.' },
                   400
                 ),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
@@ -782,14 +834,16 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             if (!desktopClientId) {
               return applySecurityHeaders(
                 apiJson({ error: 'desktop_oauth_not_configured' }, 503),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
             if (body.clientId && body.clientId.trim() !== desktopClientId) {
               return applySecurityHeaders(
                 apiJson({ error: 'invalid_desktop_client_id' }, 400),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
@@ -837,7 +891,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                     },
                     401
                   ),
-                  originCheck.corsOrigin
+                  originCheck.corsOrigin,
+                  securityHeadersOpts
                 );
               }
               idToken = tokenData.id_token;
@@ -845,7 +900,7 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
 
             const claims = await verifyGoogleIdToken(
               idToken,
-              getAllowedClientAudiences(env),
+              desktopClientId,
               overrides
             );
             const now = overrides?.nowMs ? overrides.nowMs() : Date.now();
@@ -860,7 +915,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                 },
                 serverTime: now,
               }),
-              originCheck.corsOrigin
+              originCheck.corsOrigin,
+              securityHeadersOpts
             );
           }
 
@@ -880,7 +936,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                   429,
                   { 'Retry-After': String(rl.retryAfterSeconds) }
                 ),
-                originCheck.corsOrigin
+                originCheck.corsOrigin,
+                securityHeadersOpts
               );
             }
 
@@ -896,7 +953,11 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             try {
               body = (await request.json()) as typeof body;
             } catch {
-              return applySecurityHeaders(apiJson({ error: 'invalid_json' }, 400), originCheck.corsOrigin);
+              return applySecurityHeaders(
+                apiJson({ error: 'invalid_json' }, 400),
+                originCheck.corsOrigin,
+                securityHeadersOpts
+              );
             }
 
             let verifiedAccount: { sub: string; email: string; name: string } | null = null;
@@ -935,7 +996,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                 },
                 doRes.status
               ),
-              originCheck.corsOrigin
+              originCheck.corsOrigin,
+              securityHeadersOpts
             );
           }
 
@@ -955,7 +1017,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                 429,
                 { 'Retry-After': String(rl.retryAfterSeconds) }
               ),
-              originCheck.corsOrigin
+              originCheck.corsOrigin,
+              securityHeadersOpts
             );
           }
 
@@ -963,7 +1026,11 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
           try {
             body = (await request.json()) as typeof body;
           } catch {
-            return applySecurityHeaders(apiJson({ error: 'invalid_json' }, 400), originCheck.corsOrigin);
+            return applySecurityHeaders(
+              apiJson({ error: 'invalid_json' }, 400),
+              originCheck.corsOrigin,
+              securityHeadersOpts
+            );
           }
 
           const doRes = await stub.fetch('https://do.internal/internal/client/challenge', {
@@ -972,7 +1039,11 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             body: JSON.stringify({ installationId: body.installationId }),
           });
           const doBody = await doRes.json();
-          return applySecurityHeaders(apiJson(doBody, doRes.status), originCheck.corsOrigin);
+          return applySecurityHeaders(
+            apiJson(doBody, doRes.status),
+            originCheck.corsOrigin,
+            securityHeadersOpts
+          );
         }
 
         // 9. POST /api/client/authorize — Verify signed challenge, device status, account status & global control
@@ -991,7 +1062,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                 429,
                 { 'Retry-After': String(rl.retryAfterSeconds) }
               ),
-              originCheck.corsOrigin
+              originCheck.corsOrigin,
+              securityHeadersOpts
             );
           }
 
@@ -1006,7 +1078,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
           } catch {
             return applySecurityHeaders(
               apiJson({ authorized: false, error: 'invalid_json' }, 400),
-              originCheck.corsOrigin
+              originCheck.corsOrigin,
+              securityHeadersOpts
             );
           }
 
@@ -1032,15 +1105,24 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             }),
           });
           const doBody = await doRes.json();
-          return applySecurityHeaders(apiJson(doBody, doRes.status), originCheck.corsOrigin);
+          return applySecurityHeaders(
+            apiJson(doBody, doRes.status),
+            originCheck.corsOrigin,
+            securityHeadersOpts
+          );
         }
 
-        return applySecurityHeaders(apiJson({ error: 'not_found' }, 404), originCheck.corsOrigin);
+        return applySecurityHeaders(
+          apiJson({ error: 'not_found' }, 404),
+          originCheck.corsOrigin,
+          securityHeadersOpts
+        );
       } catch (err) {
         if (err instanceof GoogleAuthError) {
           return applySecurityHeaders(
             apiJson({ error: err.code, message: err.message }, err.status),
-            originCheck.corsOrigin
+            originCheck.corsOrigin,
+            securityHeadersOpts
           );
         }
         return applySecurityHeaders(
@@ -1051,7 +1133,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             },
             500
           ),
-          originCheck.corsOrigin
+          originCheck.corsOrigin,
+          securityHeadersOpts
         );
       }
     },
