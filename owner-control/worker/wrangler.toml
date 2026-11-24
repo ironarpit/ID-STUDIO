@@ -1,6 +1,7 @@
 name = "id-studio-owner-control"
 main = "src/worker.ts"
 compatibility_date = "2026-03-01"
+keep_vars = true
 
 # Serves the built Owner Dashboard (owner-control/dashboard/dist) on the same origin
 # so HttpOnly; Secure; SameSite=Lax cookies work without third-party cookie friction.
@@ -19,18 +20,6 @@ new_sqlite_classes = ["OwnerControlDurableObject"]
 
 [vars]
 APP_ENV = "production"
-# Replace with a dedicated ID STUDIO Google OAuth 2.0 Web Client ID (NEVER reuse AUREM's client ID).
-GOOGLE_CLIENT_ID = "REPLACE_WITH_ID_STUDIO_GOOGLE_CLIENT_ID.apps.googleusercontent.com"
-# Android Credential Manager serverClientId (often the Web Client ID linked to Android OAuth in same GCP project).
-GOOGLE_ANDROID_CLIENT_ID = ""
-# Windows Desktop Google OAuth 2.0 Client ID (Desktop app type for loopback + PKCE).
-GOOGLE_DESKTOP_CLIENT_ID = ""
-# Recommended: Pin the immutable Google `sub` claim for the owner's ID STUDIO Google account.
-OWNER_GOOGLE_SUB = "REPLACE_WITH_OWNER_GOOGLE_SUB"
-# Optional bootstrap fallback email (only used if OWNER_GOOGLE_SUB is not set or still placeholder).
-OWNER_GOOGLE_EMAIL = ""
-# Optional comma-separated list of explicit dashboard origins if hosted separately (never '*').
-ALLOWED_DASHBOARD_ORIGINS = ""
 # Session & control timing policies (seconds)
 SESSION_TTL_SECONDS = "43200"
 FRESH_AUTH_MAX_AGE_SECONDS = "300"
@@ -38,16 +27,22 @@ LEASE_TTL_SECONDS = "86400"
 OFFLINE_GRACE_MAX_SECONDS = "259200"
 CHALLENGE_TTL_SECONDS = "120"
 
-# Required Cloudflare Worker secrets (set via `npx wrangler secret put <NAME>`):
-# - SESSION_SECRET: 32+ byte random secret used for session HMAC/token integrity
-# - LEASE_SIGNING_PRIVATE_JWK: JSON ECDSA P-256 private JWK used for ES256 asymmetric lease signing
-#     (NEVER embed in Android/Windows clients; clients receive ONLY the corresponding public JWK)
-# - LEASE_SIGNING_SECRET: Legacy/optional HMAC secret fallback
-# Optional Desktop OAuth secret (ONLY if GCP Desktop OAuth client requires client_secret at token exchange):
-# - GOOGLE_DESKTOP_CLIENT_SECRET
-# Optional secrets (can override [vars]):
-# - OWNER_GOOGLE_SUB
-# - OWNER_GOOGLE_EMAIL
+# IMPORTANT:
+# `keep_vars = true` preserves dashboard-managed plaintext environment variables across
+# GitHub / Wrangler deployments (`wrangler deploy`).
+# Do NOT define dashboard-managed Google Auth / Origin variables or secrets under `[vars]`
+# (even as placeholders or empty strings ""), because `[vars]` entries overwrite dashboard
+# variables of the same name and conflict with Cloudflare Worker Secrets.
+#
+# Live production settings preserved in Cloudflare Dashboard / Secrets:
 # - GOOGLE_CLIENT_ID
+# - OWNER_GOOGLE_EMAIL
+# - OWNER_GOOGLE_SUB
+# - SESSION_SECRET
+# - LEASE_SIGNING_PRIVATE_JWK
+# Optional dashboard variables / secrets:
 # - GOOGLE_ANDROID_CLIENT_ID
 # - GOOGLE_DESKTOP_CLIENT_ID
+# - GOOGLE_DESKTOP_CLIENT_SECRET
+# - ALLOWED_DASHBOARD_ORIGINS
+# - LEASE_SIGNING_SECRET
