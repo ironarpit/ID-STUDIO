@@ -67,35 +67,53 @@ public class IDStudioCentralControlPlugin extends Plugin {
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_BITS = 128;
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = Executors.newFixedThreadPool(2);
+    private final Object keystoreLock = new Object();
+    private volatile SecretKey cachedAesKey = null;
+    private volatile KeyPair cachedDeviceKeyPair = null;
+    private volatile String cachedInstallationId = null;
+    private volatile Boolean cachedHardwareBacked = null;
+    private final java.util.concurrent.ConcurrentHashMap<String, String> stateCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private SharedPreferences getVaultPrefs() {
         return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     private SecretKey getOrCreateAesVaultKey() throws Exception {
-        KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
-        ks.load(null);
-        if (ks.containsAlias(AES_KEY_ALIAS)) {
-            KeyStore.SecretKeyEntry entry = (KeyStore.SecretKeyEntry) ks.getEntry(AES_KEY_ALIAS, null);
-            if (entry != null) {
-                return entry.getSecretKey();
-            }
+        SecretKey existingKey = cachedAesKey;
+        if (existingKey != null) {
+            return existingKey;
         }
-        KeyGenerator keyGenerator = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES,
-                ANDROID_KEYSTORE
-        );
-        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                AES_KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
-        )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build();
-        keyGenerator.init(spec);
-        return keyGenerator.generateKey();
+        synchronized (keystoreLock) {
+            if (cachedAesKey != null) {
+                return cachedAesKey;
+            }
+            KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
+            ks.load(null);
+            if (ks.containsAlias(AES_KEY_ALIAS)) {
+                KeyStore.SecretKeyEntry entry = (KeyStore.SecretKeyEntry) ks.getEntry(AES_KEY_ALIAS, null);
+                if (entry != null) {
+                    cachedAesKey = entry.getSecretKey();
+                    return cachedAesKey;
+                }
+            }
+            KeyGenerator keyGenerator = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES,
+                    ANDROID_KEYSTORE
+            );
+            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                    AES_KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+            )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build();
+            keyGenerator.init(spec);
+            cachedAesKey = keyGenerator.generateKey();
+            return cachedAesKey;
+        }
     }
 
     private String encryptString(String plaintext) throws Exception {
@@ -128,42 +146,62 @@ public class IDStudioCentralControlPlugin extends Plugin {
     }
 
     private KeyPair getOrCreateDeviceKeyPair() throws Exception {
-        KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
-        ks.load(null);
-        if (ks.containsAlias(ECDSA_KEY_ALIAS)) {
-            PrivateKey priv = (PrivateKey) ks.getKey(ECDSA_KEY_ALIAS, null);
-            PublicKey pub = ks.getCertificate(ECDSA_KEY_ALIAS).getPublicKey();
-            if (priv != null && pub != null) {
-                return new KeyPair(pub, priv);
-            }
+        KeyPair existingPair = cachedDeviceKeyPair;
+        if (existingPair != null) {
+            return existingPair;
         }
+        synchronized (keystoreLock) {
+            if (cachedDeviceKeyPair != null) {
+                return cachedDeviceKeyPair;
+            }
+            KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
+            ks.load(null);
+            if (ks.containsAlias(ECDSA_KEY_ALIAS)) {
+                PrivateKey priv = (PrivateKey) ks.getKey(ECDSA_KEY_ALIAS, null);
+                PublicKey pub = ks.getCertificate(ECDSA_KEY_ALIAS).getPublicKey();
+                if (priv != null && pub != null) {
+                    cachedDeviceKeyPair = new KeyPair(pub, priv);
+                    return cachedDeviceKeyPair;
+                }
+            }
 
-        KeyPairGenerator kpg = KeyPairGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_EC,
-                ANDROID_KEYSTORE
-        );
-        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                ECDSA_KEY_ALIAS,
-                KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
-        )
-                .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .build();
-        kpg.initialize(spec);
-        return kpg.generateKeyPair();
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC,
+                    ANDROID_KEYSTORE
+            );
+            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                    ECDSA_KEY_ALIAS,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+            )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .build();
+            kpg.initialize(spec);
+            cachedDeviceKeyPair = kpg.generateKeyPair();
+            return cachedDeviceKeyPair;
+        }
     }
 
     private boolean isKeyInsideSecureHardware(PrivateKey privateKey) {
+        Boolean cached = cachedHardwareBacked;
+        if (cached != null) {
+            return cached;
+        }
         try {
             KeyFactory factory = KeyFactory.getInstance(privateKey.getAlgorithm(), ANDROID_KEYSTORE);
             KeyInfo info = factory.getKeySpec(privateKey, KeyInfo.class);
+            boolean hw;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 int secLevel = info.getSecurityLevel();
-                return secLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+                hw = secLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
                         || secLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX;
+            } else {
+                hw = info.isInsideSecureHardware();
             }
-            return info.isInsideSecureHardware();
+            cachedHardwareBacked = hw;
+            return hw;
         } catch (Exception ignored) {
+            cachedHardwareBacked = false;
             return false;
         }
     }
@@ -182,22 +220,33 @@ public class IDStudioCentralControlPlugin extends Plugin {
         return fixed;
     }
 
-    private synchronized String getOrCreateInstallationId() throws Exception {
-        SharedPreferences prefs = getVaultPrefs();
-        String encExisting = prefs.getString(KEY_INSTALLATION_ID, null);
-        if (encExisting != null) {
-            try {
-                String existing = decryptString(encExisting);
-                if (existing != null && existing.length() >= 16) {
-                    return existing;
-                }
-            } catch (Exception ignored) {
-                // Regenerate safely if vault ciphertext corrupted cleanly
-            }
+    private String getOrCreateInstallationId() throws Exception {
+        String existingCached = cachedInstallationId;
+        if (existingCached != null) {
+            return existingCached;
         }
-        String freshId = "android-" + UUID.randomUUID().toString();
-        prefs.edit().putString(KEY_INSTALLATION_ID, encryptString(freshId)).apply();
-        return freshId;
+        synchronized (keystoreLock) {
+            if (cachedInstallationId != null) {
+                return cachedInstallationId;
+            }
+            SharedPreferences prefs = getVaultPrefs();
+            String encExisting = prefs.getString(KEY_INSTALLATION_ID, null);
+            if (encExisting != null) {
+                try {
+                    String existing = decryptString(encExisting);
+                    if (existing != null && existing.length() >= 16) {
+                        cachedInstallationId = existing;
+                        return existing;
+                    }
+                } catch (Exception ignored) {
+                    // Regenerate safely if vault ciphertext corrupted cleanly
+                }
+            }
+            String freshId = "android-" + UUID.randomUUID().toString();
+            prefs.edit().putString(KEY_INSTALLATION_ID, encryptString(freshId)).apply();
+            cachedInstallationId = freshId;
+            return freshId;
+        }
     }
 
     private String resolveAppVersion() {
@@ -282,10 +331,12 @@ public class IDStudioCentralControlPlugin extends Plugin {
             call.reject("Both key and value are required.");
             return;
         }
+        final String cleanKey = key.trim();
         executor.execute(() -> {
             try {
                 String enc = encryptString(value);
-                getVaultPrefs().edit().putString("state_" + key.trim(), enc).apply();
+                getVaultPrefs().edit().putString("state_" + cleanKey, enc).apply();
+                stateCache.put(cleanKey, value);
                 JSObject result = new JSObject();
                 result.put("ok", true);
                 call.resolve(result);
@@ -302,11 +353,23 @@ public class IDStudioCentralControlPlugin extends Plugin {
             call.reject("key is required.");
             return;
         }
+        final String cleanKey = key.trim();
+        String cachedVal = stateCache.get(cleanKey);
+        if (cachedVal != null) {
+            JSObject result = new JSObject();
+            result.put("value", cachedVal);
+            call.resolve(result);
+            return;
+        }
         executor.execute(() -> {
             try {
-                String enc = getVaultPrefs().getString("state_" + key.trim(), null);
+                String enc = getVaultPrefs().getString("state_" + cleanKey, null);
+                String decoded = enc != null ? decryptString(enc) : null;
+                if (decoded != null) {
+                    stateCache.put(cleanKey, decoded);
+                }
                 JSObject result = new JSObject();
-                result.put("value", enc != null ? decryptString(enc) : null);
+                result.put("value", decoded);
                 call.resolve(result);
             } catch (Exception ex) {
                 JSObject result = new JSObject();
@@ -323,8 +386,10 @@ public class IDStudioCentralControlPlugin extends Plugin {
             call.reject("key is required.");
             return;
         }
+        final String cleanKey = key.trim();
+        stateCache.remove(cleanKey);
         executor.execute(() -> {
-            getVaultPrefs().edit().remove("state_" + key.trim()).apply();
+            getVaultPrefs().edit().remove("state_" + cleanKey).apply();
             JSObject result = new JSObject();
             result.put("ok", true);
             call.resolve(result);

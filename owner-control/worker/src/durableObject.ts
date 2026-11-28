@@ -14,6 +14,8 @@ import type {
   AccountRecord,
   AccountStatus,
   AdminSessionRecord,
+  ApprovalMethod,
+  ApprovalPolicyState,
   AuditEventRecord,
   AuditOutcome,
   ChallengeRecord,
@@ -89,6 +91,21 @@ export class OwnerControlDurableObject {
       reason: 'Initial Phase 1 baseline (enforcement inactive on clients)',
     };
     await this.state.storage.put('meta:global', initial);
+    return initial;
+  }
+
+  private async getApprovalPolicy(): Promise<ApprovalPolicyState> {
+    const existing = await this.state.storage.get<ApprovalPolicyState>('meta:approval_policy');
+    if (existing) return existing;
+    const initial: ApprovalPolicyState = {
+      autoApproveAccounts: false,
+      autoApproveDevices: false,
+      updatedAt: new Date(this.nowMs()).toISOString(),
+      updatedBySub: 'system',
+      updatedByEmail: 'system',
+      reason: 'Initial manual approval policy baseline',
+    };
+    await this.state.storage.put('meta:approval_policy', initial);
     return initial;
   }
 
@@ -418,6 +435,7 @@ export class OwnerControlDurableObject {
           }
 
           const globalControl = await this.getGlobalState();
+          const approvalPolicy = await this.getApprovalPolicy();
           const deviceMap = await this.state.storage.list<DeviceRecord>({ prefix: 'device:' });
           const accountMap = await this.state.storage.list<AccountRecord>({ prefix: 'account:' });
           const auditMap = await this.state.storage.list<AuditEventRecord>({
@@ -437,11 +455,17 @@ export class OwnerControlDurableObject {
           const stats = {
             totalDevices: devices.length,
             approvedDevices: devices.filter((d) => d.status === 'approved').length,
+            autoApprovedDevices: devices.filter(
+              (d) => d.status === 'approved' && d.approvalMethod === 'automatic'
+            ).length,
             pendingDevices: devices.filter((d) => d.status === 'pending').length,
             blockedDevices: devices.filter((d) => d.status === 'blocked').length,
             rejectedDevices: devices.filter((d) => d.status === 'rejected').length,
             totalAccounts: accounts.length,
             approvedAccounts: accounts.filter((a) => a.status === 'approved').length,
+            autoApprovedAccounts: accounts.filter(
+              (a) => a.status === 'approved' && a.approvalMethod === 'automatic'
+            ).length,
             preApprovedAccounts: accounts.filter((a) => a.status === 'pre_approved').length,
             pendingAccounts: accounts.filter((a) => a.status === 'pending').length,
             rejectedAccounts: accounts.filter((a) => a.status === 'rejected').length,
@@ -458,6 +482,7 @@ export class OwnerControlDurableObject {
 
           return jsonResponse({
             globalControl,
+            approvalPolicy,
             stats,
             devices,
             accounts,
@@ -475,6 +500,92 @@ export class OwnerControlDurableObject {
             },
             serverTime: this.nowMs(),
           });
+        }
+
+        if (method === 'GET' && path === '/internal/admin/approval-policy') {
+          const sessionHash = url.searchParams.get('sessionHash') ?? '';
+          const check = await this.getValidSession(sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          const approvalPolicy = await this.getApprovalPolicy();
+          return jsonResponse({ ok: true, approvalPolicy, serverTime: this.nowMs() });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/approval-policy') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            csrfToken?: string;
+            autoApproveAccounts?: unknown;
+            autoApproveDevices?: unknown;
+            reason?: string;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+            return jsonResponse({ error: 'invalid_csrf_token' }, 403);
+          }
+
+          const hasAccountsFlag = body.autoApproveAccounts !== undefined;
+          const hasDevicesFlag = body.autoApproveDevices !== undefined;
+          if (
+            (!hasAccountsFlag && !hasDevicesFlag) ||
+            (hasAccountsFlag && typeof body.autoApproveAccounts !== 'boolean') ||
+            (hasDevicesFlag && typeof body.autoApproveDevices !== 'boolean')
+          ) {
+            return jsonResponse(
+              {
+                error: 'invalid_approval_policy',
+                message:
+                  'autoApproveAccounts and autoApproveDevices must be explicit booleans.',
+              },
+              400
+            );
+          }
+
+          const current = await this.getApprovalPolicy();
+          const nextAccounts = hasAccountsFlag
+            ? (body.autoApproveAccounts as boolean)
+            : current.autoApproveAccounts;
+          const nextDevices = hasDevicesFlag
+            ? (body.autoApproveDevices as boolean)
+            : current.autoApproveDevices;
+
+          const nowIso = new Date(this.nowMs()).toISOString();
+          const reason = sanitizeLabel(
+            body.reason,
+            240,
+            `Policy updated by ${check.session.ownerEmail}`
+          );
+
+          const updatedPolicy: ApprovalPolicyState = {
+            autoApproveAccounts: nextAccounts,
+            autoApproveDevices: nextDevices,
+            updatedAt: nowIso,
+            updatedBySub: check.session.ownerSub,
+            updatedByEmail: check.session.ownerEmail,
+            reason,
+          };
+
+          // CRITICAL: Updating policy switches only affects future enrollment checks.
+          // Existing pending, approved, blocked, rejected, or revoked identities are never mutated.
+          await this.state.storage.put('meta:approval_policy', updatedPolicy);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: check.session.ownerSub,
+            actorEmail: check.session.ownerEmail,
+            action: 'policy.approval.updated',
+            targetType: 'global',
+            targetId: 'approvalPolicy',
+            detail: `autoApproveAccounts=${nextAccounts}, autoApproveDevices=${nextDevices}: ${reason}`,
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+
+          return jsonResponse({ ok: true, approvalPolicy: updatedPolicy });
         }
 
         if (method === 'POST' && path === '/internal/admin/global') {
@@ -579,7 +690,7 @@ export class OwnerControlDurableObject {
             sessionHash: string;
             csrfToken?: string;
             installationId: string;
-            action: 'approve' | 'reject' | 'block' | 'restore';
+            action: 'approve' | 'reject' | 'block' | 'restore' | 'reset';
             reason?: string;
             ipHash: string;
           };
@@ -602,6 +713,7 @@ export class OwnerControlDurableObject {
           }
 
           let nextStatus: DeviceStatus;
+          let nextApprovalMethod: DeviceRecord['approvalMethod'] = device.approvalMethod ?? null;
           if (body.action === 'approve') {
             if (device.status !== 'pending' && device.status !== 'rejected') {
               return jsonResponse(
@@ -610,6 +722,7 @@ export class OwnerControlDurableObject {
               );
             }
             nextStatus = 'approved';
+            nextApprovalMethod = 'owner';
           } else if (body.action === 'reject') {
             if (device.status !== 'pending') {
               return jsonResponse(
@@ -618,11 +731,13 @@ export class OwnerControlDurableObject {
               );
             }
             nextStatus = 'rejected';
+            nextApprovalMethod = null;
           } else if (body.action === 'block') {
             if (device.status === 'blocked') {
               return jsonResponse({ ok: true, device });
             }
             nextStatus = 'blocked';
+            nextApprovalMethod = null;
           } else if (body.action === 'restore') {
             if (device.status !== 'blocked' && device.status !== 'rejected') {
               return jsonResponse(
@@ -631,6 +746,10 @@ export class OwnerControlDurableObject {
               );
             }
             nextStatus = 'approved';
+            nextApprovalMethod = 'owner';
+          } else if (body.action === 'reset') {
+            nextStatus = 'pending';
+            nextApprovalMethod = null;
           } else {
             return jsonResponse({ error: 'invalid_action' }, 400);
           }
@@ -645,6 +764,8 @@ export class OwnerControlDurableObject {
             ...device,
             status: nextStatus,
             updatedAt: nowIso,
+            firstSeenAt: device.firstSeenAt ?? device.registeredAt,
+            approvalMethod: nextApprovalMethod,
             statusReason: reason,
             ...(nextStatus !== 'approved' ? { leaseExpiresAt: null } : {}),
           };
@@ -713,6 +834,8 @@ export class OwnerControlDurableObject {
               ...matchedSignedInAccount,
               status: 'approved',
               updatedAt: nowIso,
+              firstSeenAt: matchedSignedInAccount.firstSeenAt ?? matchedSignedInAccount.createdAt,
+              approvalMethod: 'owner',
               statusReason: reason,
               preApprovedAt: matchedSignedInAccount.preApprovedAt ?? nowIso,
               preApprovedByEmail: check.session.ownerEmail,
@@ -743,7 +866,10 @@ export class OwnerControlDurableObject {
             status: 'pre_approved',
             createdAt: existingPre?.createdAt ?? nowIso,
             updatedAt: nowIso,
+            firstSeenAt: existingPre?.firstSeenAt ?? existingPre?.createdAt ?? nowIso,
             lastSeenAt: existingPre?.lastSeenAt ?? null,
+            lastPlatform: existingPre?.lastPlatform ?? null,
+            approvalMethod: 'pre_approved',
             statusReason: reason,
             preApprovedAt: nowIso,
             preApprovedByEmail: check.session.ownerEmail,
@@ -772,7 +898,7 @@ export class OwnerControlDurableObject {
             googleSub?: string | null;
             accountId?: string;
             email?: string;
-            action: 'approve' | 'reject' | 'revoke' | 'restore';
+            action: 'approve' | 'reject' | 'revoke' | 'restore' | 'reset';
             reason?: string;
             ipHash: string;
           };
@@ -836,6 +962,7 @@ export class OwnerControlDurableObject {
           }
 
           let nextStatus: AccountStatus;
+          let nextApprovalMethod: ApprovalMethod | null = account.approvalMethod ?? null;
           if (body.action === 'approve') {
             if (!account.googleSub) {
               return jsonResponse(
@@ -848,13 +975,16 @@ export class OwnerControlDurableObject {
               );
             }
             nextStatus = 'approved';
+            nextApprovalMethod = 'owner';
           } else if (body.action === 'reject') {
             if (account.status === 'rejected') {
               return jsonResponse({ ok: true, account });
             }
             nextStatus = 'rejected';
+            nextApprovalMethod = null;
           } else if (body.action === 'revoke') {
             nextStatus = 'revoked';
+            nextApprovalMethod = null;
           } else if (body.action === 'restore') {
             if (account.status !== 'revoked' && account.status !== 'rejected') {
               return jsonResponse(
@@ -863,6 +993,10 @@ export class OwnerControlDurableObject {
               );
             }
             nextStatus = account.googleSub ? 'approved' : 'pre_approved';
+            nextApprovalMethod = account.googleSub ? 'owner' : 'pre_approved';
+          } else if (body.action === 'reset') {
+            nextStatus = 'pending';
+            nextApprovalMethod = null;
           } else {
             return jsonResponse({ error: 'invalid_action' }, 400);
           }
@@ -877,13 +1011,18 @@ export class OwnerControlDurableObject {
             ...account,
             status: nextStatus,
             updatedAt: nowIso,
+            firstSeenAt: account.firstSeenAt ?? account.createdAt,
+            approvalMethod: nextApprovalMethod,
             statusReason: reason,
           };
 
           await this.state.storage.put(accountKey, updatedAccount);
 
           let affectedDevices = 0;
-          if ((nextStatus === 'revoked' || nextStatus === 'rejected') && account.googleSub) {
+          if (
+            (nextStatus === 'revoked' || nextStatus === 'rejected' || nextStatus === 'pending') &&
+            account.googleSub
+          ) {
             const deviceMap = await this.state.storage.list<DeviceRecord>({ prefix: 'device:' });
             for (const [devKey, dev] of deviceMap.entries()) {
               if (dev.linkedAccountSub === account.googleSub && dev.leaseExpiresAt) {
@@ -985,8 +1124,11 @@ export class OwnerControlDurableObject {
             }
           }
 
-          // Track verified Google account in DO if provided (never trusting unverified client fields).
-          // New accounts stay `pending` by default unless previously explicitly pre-approved by email.
+          const approvalPolicy = await this.getApprovalPolicy();
+
+          // Track verified Google account atomically in DO if provided (never trusting unverified client fields).
+          // Explicit restrictions (rejected/revoked) ALWAYS override automatic approval.
+          // Existing pending/approved/restricted records keep their current status when policy switches change.
           let accountRecord: AccountRecord | null = null;
           if (body.verifiedAccount?.sub) {
             const normalizedEmail = body.verifiedAccount.email.trim().toLowerCase();
@@ -997,14 +1139,50 @@ export class OwnerControlDurableObject {
                 ...existingAccount,
                 email: normalizedEmail,
                 displayName: sanitizeLabel(body.verifiedAccount.name, 120, existingAccount.displayName),
+                firstSeenAt: existingAccount.firstSeenAt ?? existingAccount.createdAt,
                 lastSeenAt: nowIso,
+                lastPlatform: body.platform,
                 updatedAt: nowIso,
               };
               await this.state.storage.put(accountKey, accountRecord);
             } else {
               const preKey = `account:pre:${normalizedEmail}`;
               const preRecord = await this.state.storage.get<AccountRecord>(preKey);
-              if (preRecord && preRecord.status === 'pre_approved') {
+
+              // Also check if another record with the exact same verified email was explicitly restricted
+              let restrictedEmailRecord: AccountRecord | null = null;
+              if (!preRecord || (preRecord.status !== 'revoked' && preRecord.status !== 'rejected')) {
+                const allAccounts = await this.state.storage.list<AccountRecord>({ prefix: 'account:' });
+                for (const acct of allAccounts.values()) {
+                  if (
+                    acct.email.toLowerCase() === normalizedEmail &&
+                    (acct.status === 'revoked' || acct.status === 'rejected')
+                  ) {
+                    restrictedEmailRecord = acct;
+                    break;
+                  }
+                }
+              }
+
+              if (restrictedEmailRecord) {
+                accountRecord = {
+                  accountId: `acct_${generateRandomTokenHex(8)}`,
+                  googleSub: body.verifiedAccount.sub,
+                  email: normalizedEmail,
+                  displayName: sanitizeLabel(body.verifiedAccount.name, 120, normalizedEmail),
+                  status: restrictedEmailRecord.status,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                  firstSeenAt: nowIso,
+                  lastSeenAt: nowIso,
+                  lastPlatform: body.platform,
+                  approvalMethod: null,
+                  statusReason: `Restricted email override (${restrictedEmailRecord.status}): ${restrictedEmailRecord.statusReason}`,
+                  preApprovedAt: null,
+                  preApprovedByEmail: null,
+                };
+                await this.state.storage.put(accountKey, accountRecord);
+              } else if (preRecord && preRecord.status === 'pre_approved') {
                 accountRecord = {
                   accountId: preRecord.accountId,
                   googleSub: body.verifiedAccount.sub,
@@ -1013,7 +1191,10 @@ export class OwnerControlDurableObject {
                   status: 'approved',
                   createdAt: preRecord.createdAt,
                   updatedAt: nowIso,
+                  firstSeenAt: nowIso,
                   lastSeenAt: nowIso,
+                  lastPlatform: body.platform,
+                  approvalMethod: 'pre_approved',
                   statusReason: preRecord.preApprovedByEmail
                     ? `Pre-approved by ${preRecord.preApprovedByEmail}; verified via Google sign-in`
                     : 'Pre-approved by owner; verified via Google sign-in',
@@ -1029,7 +1210,7 @@ export class OwnerControlDurableObject {
                   action: 'account.preapproval_activated',
                   targetType: 'account',
                   targetId: body.verifiedAccount.sub,
-                  detail: `Verified Google sign-in matched owner pre-approval for ${normalizedEmail}; device still awaits owner approval`,
+                  detail: `Verified Google sign-in matched owner pre-approval for ${normalizedEmail}`,
                   outcome: 'allowed',
                   ipHash: body.ipHash,
                 });
@@ -1045,28 +1226,66 @@ export class OwnerControlDurableObject {
                   status: preRecord.status,
                   createdAt: preRecord.createdAt,
                   updatedAt: nowIso,
+                  firstSeenAt: nowIso,
                   lastSeenAt: nowIso,
+                  lastPlatform: body.platform,
+                  approvalMethod: null,
                   statusReason: preRecord.statusReason,
                   preApprovedAt: preRecord.preApprovedAt ?? null,
                   preApprovedByEmail: preRecord.preApprovedByEmail ?? null,
                 };
                 await this.state.storage.put(accountKey, accountRecord);
                 await this.state.storage.delete(preKey);
+              } else if (approvalPolicy.autoApproveAccounts) {
+                accountRecord = {
+                  accountId: `acct_${generateRandomTokenHex(8)}`,
+                  googleSub: body.verifiedAccount.sub,
+                  email: normalizedEmail,
+                  displayName: sanitizeLabel(body.verifiedAccount.name, 120, normalizedEmail),
+                  status: 'approved',
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                  firstSeenAt: nowIso,
+                  lastSeenAt: nowIso,
+                  lastPlatform: body.platform,
+                  approvalMethod: 'automatic',
+                  statusReason: 'Automatically approved by owner policy',
+                  preApprovedAt: null,
+                  preApprovedByEmail: null,
+                };
+                await this.state.storage.put(accountKey, accountRecord);
+                await this.appendAudit({
+                  actorType: 'client',
+                  actorSub: body.verifiedAccount.sub,
+                  actorEmail: normalizedEmail,
+                  action: 'account.auto_approved',
+                  targetType: 'account',
+                  targetId: body.verifiedAccount.sub,
+                  detail: `Automatically approved verified Google account ${normalizedEmail} (${body.platform})`,
+                  outcome: 'allowed',
+                  ipHash: body.ipHash,
+                });
               } else {
                 accountRecord = {
                   accountId: `acct_${generateRandomTokenHex(8)}`,
                   googleSub: body.verifiedAccount.sub,
                   email: normalizedEmail,
                   displayName: sanitizeLabel(body.verifiedAccount.name, 120, normalizedEmail),
-                  status: 'pending',
-                  createdAt: nowIso,
+                  status: preRecord?.status === 'pending' ? 'pending' : 'pending',
+                  createdAt: preRecord?.createdAt ?? nowIso,
                   updatedAt: nowIso,
+                  firstSeenAt: nowIso,
                   lastSeenAt: nowIso,
+                  lastPlatform: body.platform,
+                  approvalMethod: null,
                   statusReason: 'Awaiting owner approval',
                   preApprovedAt: null,
                   preApprovedByEmail: null,
                 };
                 await this.state.storage.put(accountKey, accountRecord);
+                if (preRecord) {
+                  await this.state.storage.delete(preKey);
+                }
               }
             }
           }
@@ -1079,8 +1298,8 @@ export class OwnerControlDurableObject {
           const osVersion = sanitizeLabel(body.osVersion, 60, 'unknown');
           const appVersion = sanitizeLabel(body.appVersion, 40, 'unknown');
 
-          // CRITICAL: Never allow unauthenticated /register calls (before challenge signature proof)
-          // to alter linkedAccountSub to a different account or mutate blocked/rejected device records.
+          // CRITICAL: Never allow /register calls to alter linkedAccountSub on a bound device
+          // or mutate blocked/rejected devices, and never auto-approve existing pending devices.
           const isBlockedOrRejected =
             existingDevice?.status === 'blocked' || existingDevice?.status === 'rejected';
           const isMismatchedAccount = Boolean(
@@ -1089,7 +1308,15 @@ export class OwnerControlDurableObject {
               existingDevice.linkedAccountSub !== accountRecord.googleSub
           );
 
-          // CRITICAL: Always place unknown devices into `pending` (never trust client `approved` claims).
+          const accountExplicitlyRestricted =
+            accountRecord?.status === 'revoked' || accountRecord?.status === 'rejected';
+
+          const canAutoApproveNewDevice =
+            !existingDevice &&
+            approvalPolicy.autoApproveDevices === true &&
+            Boolean(accountRecord?.googleSub) &&
+            !accountExplicitlyRestricted;
+
           const deviceRecord: DeviceRecord = existingDevice
             ? isBlockedOrRejected || isMismatchedAccount
               ? existingDevice
@@ -1102,6 +1329,8 @@ export class OwnerControlDurableObject {
                   accountEmail: existingDevice.linkedAccountSub
                     ? existingDevice.accountEmail
                     : accountRecord?.email ?? existingDevice.accountEmail,
+                  firstSeenAt: existingDevice.firstSeenAt ?? existingDevice.registeredAt,
+                  lastSeenAt: nowIso,
                   updatedAt: nowIso,
                 }
             : {
@@ -1111,15 +1340,21 @@ export class OwnerControlDurableObject {
                 osVersion,
                 appVersion,
                 publicKeyJwk: validatedJwk,
-                status: 'pending',
+                status: canAutoApproveNewDevice ? 'approved' : 'pending',
                 linkedAccountSub: accountRecord?.googleSub ?? null,
                 accountEmail: accountRecord?.email ?? null,
                 registeredAt: nowIso,
                 updatedAt: nowIso,
-                lastSeenAt: null,
+                firstSeenAt: nowIso,
+                lastSeenAt: nowIso,
                 lastChallengeAt: null,
                 leaseExpiresAt: null,
-                statusReason: 'Awaiting owner approval',
+                approvalMethod: canAutoApproveNewDevice ? 'automatic' : null,
+                statusReason: canAutoApproveNewDevice
+                  ? 'Automatically approved by owner policy'
+                  : accountExplicitlyRestricted
+                    ? 'Linked Google account is restricted; device requires owner review'
+                    : 'Awaiting owner approval',
               };
 
           if (!existingDevice || (!isBlockedOrRejected && !isMismatchedAccount)) {
@@ -1133,10 +1368,14 @@ export class OwnerControlDurableObject {
               actorType: 'client',
               actorSub: accountRecord?.googleSub ?? deviceRecord.installationId,
               actorEmail: accountRecord?.email ?? 'unauthenticated',
-              action: 'client.device.registered',
+              action: canAutoApproveNewDevice
+                ? 'client.device.auto_approved'
+                : 'client.device.registered',
               targetType: 'device',
               targetId: deviceRecord.installationId,
-              detail: `Registered ${deviceRecord.platform} (${deviceRecord.deviceLabel}) in pending state`,
+              detail: canAutoApproveNewDevice
+                ? `Auto-approved ${deviceRecord.platform} (${deviceRecord.deviceLabel})`
+                : `Registered ${deviceRecord.platform} (${deviceRecord.deviceLabel}) in pending state`,
               outcome: 'allowed',
               ipHash: body.ipHash,
             });
@@ -1146,6 +1385,10 @@ export class OwnerControlDurableObject {
             installationId: deviceRecord.installationId,
             status: deviceRecord.status,
             accountStatus: accountRecord?.status ?? null,
+            approvalMethod: {
+              account: accountRecord?.approvalMethod ?? null,
+              device: deviceRecord.approvalMethod ?? null,
+            },
             globalAppEnabled: globalControl.appEnabled,
             challenge: {
               challengeId: challenge.challengeId,
@@ -1408,6 +1651,7 @@ export class OwnerControlDurableObject {
             ...device,
             linkedAccountSub: approvedSub,
             accountEmail: account.email,
+            firstSeenAt: device.firstSeenAt ?? device.registeredAt,
             lastSeenAt: nowIso,
             lastChallengeAt: nowIso,
             leaseExpiresAt: new Date(leaseExpiresAtMs).toISOString(),
@@ -1415,6 +1659,8 @@ export class OwnerControlDurableObject {
           });
           await this.state.storage.put(`account:${approvedSub}`, {
             ...account,
+            firstSeenAt: account.firstSeenAt ?? account.createdAt,
+            lastPlatform: device.platform,
             lastSeenAt: nowIso,
           });
           await this.appendAudit({

@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import {
   CentralControlClient,
   CentralControlStatusSnapshot,
@@ -16,17 +15,24 @@ interface CentralControlActiveGateProps {
 }
 
 const BACKGROUND_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const ONLINE_EVENT_COOLDOWN_MS = 4_000;
 export const STARTUP_CHECK_TIMEOUT_MS = 15_000;
 
 export async function evaluateAccessWithTimeout(
-  client: Pick<CentralControlClient, 'evaluateAccess'>,
-  options: { forceOnlineRefresh: boolean; timeoutMs?: number }
+  client: Pick<CentralControlClient, 'evaluateAccess'> & {
+    evaluateLocalAccess?: () => Promise<CentralControlStatusSnapshot>;
+  },
+  options: { forceOnlineRefresh: boolean; timeoutMs?: number; localOnly?: boolean }
 ): Promise<CentralControlStatusSnapshot> {
   const timeoutMs = options.timeoutMs ?? STARTUP_CHECK_TIMEOUT_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
+    const evalPromise =
+      options.localOnly && client.evaluateLocalAccess
+        ? client.evaluateLocalAccess()
+        : client.evaluateAccess({ forceOnlineRefresh: options.forceOnlineRefresh });
     return await Promise.race([
-      client.evaluateAccess({ forceOnlineRefresh: options.forceOnlineRefresh }),
+      evalPromise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           reject(
@@ -53,17 +59,20 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
     authorized: false,
     offlineMode: false,
     inGracePeriod: false,
-    message: 'Verifying ID STUDIO device authorization…',
+    message: '',
     platform: config.targetPlatform,
   });
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const lastOnlineRefreshAttemptRef = useRef(0);
+  const interactiveSignInInFlightRef = useRef(false);
 
-  const runEvaluate = useCallback(
+  const runInteractiveEvaluate = useCallback(
     async (forceOnlineRefresh: boolean) => {
       setBusy(true);
       setActionError(null);
+      lastOnlineRefreshAttemptRef.current = Date.now();
       try {
         const result = await evaluateAccessWithTimeout(client, {
           forceOnlineRefresh,
@@ -76,7 +85,7 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
         const errMsg =
           err instanceof Error
             ? err.message
-            : 'Unable to evaluate device authorization.';
+            : 'Unable to verify access.';
         if (mountedRef.current) {
           setActionError(errMsg);
           setSnapshot((prev) =>
@@ -104,36 +113,105 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
     [client, config.targetPlatform]
   );
 
+  const runSilentBackgroundRefresh = useCallback(
+    async (forceOnlineRefresh: boolean) => {
+      if (interactiveSignInInFlightRef.current) return;
+      lastOnlineRefreshAttemptRef.current = Date.now();
+      try {
+        const result = await evaluateAccessWithTimeout(client, {
+          forceOnlineRefresh,
+          timeoutMs: STARTUP_CHECK_TIMEOUT_MS,
+        });
+        if (mountedRef.current && !interactiveSignInInFlightRef.current) {
+          setSnapshot(result);
+        }
+      } catch {
+        // Silent background refresh never disrupts an active local session on transient network failure;
+        // explicit revocation/expiration is returned as a snapshot update rather than thrown.
+      }
+    },
+    [client]
+  );
+
   useEffect(() => {
     mountedRef.current = true;
-    void runEvaluate(true);
+    let cancelled = false;
+
+    const bootstrapStartup = async () => {
+      let localResult: CentralControlStatusSnapshot | null = null;
+      try {
+        localResult = await evaluateAccessWithTimeout(client, {
+          forceOnlineRefresh: false,
+          localOnly: true,
+          timeoutMs: STARTUP_CHECK_TIMEOUT_MS,
+        });
+        if (!cancelled && mountedRef.current) {
+          setSnapshot(localResult);
+        }
+      } catch (err) {
+        const errMsg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to initialize access state.';
+        if (!cancelled && mountedRef.current) {
+          setActionError(errMsg);
+          setSnapshot((prev) =>
+            prev.screen === 'checking'
+              ? {
+                  screen: 'connection_required',
+                  enforcementActive: true,
+                  authorized: false,
+                  offlineMode: true,
+                  inGracePeriod: false,
+                  message: errMsg,
+                  serverCode: 'startup_check_failed',
+                  platform: config.targetPlatform,
+                  lastCheckedAtMs: Date.now(),
+                }
+              : prev
+          );
+        }
+        return;
+      }
+
+      if (
+        !cancelled &&
+        mountedRef.current &&
+        localResult &&
+        localResult.screen !== 'google_signin' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        void runSilentBackgroundRefresh(true);
+      }
+    };
+
+    void bootstrapStartup();
 
     const handleOnline = () => {
-      void runEvaluate(true);
+      if (Date.now() - lastOnlineRefreshAttemptRef.current < ONLINE_EVENT_COOLDOWN_MS) {
+        return;
+      }
+      void runSilentBackgroundRefresh(true);
     };
 
     const intervalId = window.setInterval(() => {
-      void client
-        .evaluateAccess({ forceOnlineRefresh: false })
-        .then((res) => {
-          if (mountedRef.current) {
-            setSnapshot(res);
-          }
-        })
-        .catch(() => {
-          // Next interactive or online refresh handles transient background errors
-        });
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      void runSilentBackgroundRefresh(false);
     }, BACKGROUND_CHECK_INTERVAL_MS);
 
     window.addEventListener('online', handleOnline);
     return () => {
+      cancelled = true;
       mountedRef.current = false;
       window.clearInterval(intervalId);
       window.removeEventListener('online', handleOnline);
     };
-  }, [client, runEvaluate]);
+  }, [client, config.targetPlatform, runSilentBackgroundRefresh]);
 
   const handleGoogleSignIn = useCallback(async () => {
+    interactiveSignInInFlightRef.current = true;
     setBusy(true);
     setActionError(null);
     try {
@@ -148,6 +226,7 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
         );
       }
     } finally {
+      interactiveSignInInFlightRef.current = false;
       if (mountedRef.current) {
         setBusy(false);
       }
@@ -155,8 +234,8 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
   }, [client]);
 
   const handleRetryCheck = useCallback(() => {
-    void runEvaluate(true);
-  }, [runEvaluate]);
+    void runInteractiveEvaluate(true);
+  }, [runInteractiveEvaluate]);
 
   const handleSwitchAccount = useCallback(async () => {
     setBusy(true);
@@ -186,15 +265,9 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
   if (snapshot.screen === 'checking') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 px-4">
-        <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131927] p-6 text-center space-y-3 shadow-sm">
-          <Loader2 className="h-6 w-6 animate-spin text-indigo-600 dark:text-indigo-400 mx-auto" />
-          <p className="text-sm font-semibold text-slate-900 dark:text-white">
-            Verifying Authorization
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Checking device credentials and signed offline lease…
-          </p>
-        </div>
+        <p className="text-xs font-semibold tracking-[0.25em] uppercase text-slate-500 dark:text-slate-400">
+          ID STUDIO
+        </p>
       </div>
     );
   }

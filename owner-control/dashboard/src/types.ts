@@ -1,6 +1,7 @@
 export type PlatformType = 'android' | 'windows' | 'web';
 export type DeviceStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
 export type AccountStatus = 'pending' | 'pre_approved' | 'approved' | 'rejected' | 'revoked';
+export type ApprovalMethod = 'automatic' | 'owner' | 'pre_approved';
 export type AuditOutcome = 'allowed' | 'denied' | 'error';
 
 export interface OwnerPublicConfig {
@@ -15,6 +16,15 @@ export interface OwnerPublicConfig {
 
 export interface GlobalControlState {
   appEnabled: boolean;
+  updatedAt: string;
+  updatedBySub: string;
+  updatedByEmail: string;
+  reason: string;
+}
+
+export interface ApprovalPolicyState {
+  autoApproveAccounts: boolean;
+  autoApproveDevices: boolean;
   updatedAt: string;
   updatedBySub: string;
   updatedByEmail: string;
@@ -44,9 +54,11 @@ export interface DeviceRecord {
   accountEmail: string | null;
   registeredAt: string;
   updatedAt: string;
+  firstSeenAt?: string | null;
   lastSeenAt: string | null;
   lastChallengeAt: string | null;
   leaseExpiresAt: string | null;
+  approvalMethod?: Exclude<ApprovalMethod, 'pre_approved'> | null;
   statusReason: string;
 }
 
@@ -58,7 +70,10 @@ export interface AccountRecord {
   status: AccountStatus;
   createdAt: string;
   updatedAt: string;
+  firstSeenAt?: string | null;
   lastSeenAt: string | null;
+  lastPlatform?: PlatformType | null;
+  approvalMethod?: ApprovalMethod | null;
   statusReason: string;
   preApprovedAt?: string | null;
   preApprovedByEmail?: string | null;
@@ -81,11 +96,13 @@ export interface AuditEventRecord {
 export interface OverviewStats {
   totalDevices: number;
   approvedDevices: number;
+  autoApprovedDevices?: number;
   pendingDevices: number;
   blockedDevices: number;
   rejectedDevices: number;
   totalAccounts: number;
   approvedAccounts: number;
+  autoApprovedAccounts?: number;
   preApprovedAccounts?: number;
   pendingAccounts: number;
   rejectedAccounts?: number;
@@ -101,6 +118,7 @@ export interface AdminOverviewPayload {
   authenticated: boolean;
   config: OwnerPublicConfig;
   globalControl: GlobalControlState;
+  approvalPolicy?: ApprovalPolicyState;
   stats: OverviewStats;
   devices: DeviceRecord[];
   accounts: AccountRecord[];

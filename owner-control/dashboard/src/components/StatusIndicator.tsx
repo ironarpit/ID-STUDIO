@@ -5,10 +5,18 @@ import {
   Clock,
   Globe,
   Monitor,
+  ShieldCheck,
   Smartphone,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
-import type { AccountStatus, AuditOutcome, DeviceStatus, PlatformType } from '../types';
+import type {
+  AccountStatus,
+  ApprovalMethod,
+  AuditOutcome,
+  DeviceStatus,
+  PlatformType,
+} from '../types';
 
 export function formatTimestamp(value: string | number | null | undefined): string {
   if (!value) return 'Never';
@@ -94,6 +102,36 @@ export function AccountStatusLabel({ status }: { status: AccountStatus }) {
     <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-rose-700 dark:text-rose-400">
       <Ban className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       Revoked
+    </span>
+  );
+}
+
+export function ApprovalMethodLabel({
+  method,
+}: {
+  method?: ApprovalMethod | null;
+}) {
+  if (!method) return null;
+  if (method === 'automatic') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 dark:text-sky-400">
+        <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+        Automatic
+      </span>
+    );
+  }
+  if (method === 'pre_approved') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-400">
+        <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+        Pre-Approved (Owner)
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+      <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+      Owner-Approved
     </span>
   );
 }

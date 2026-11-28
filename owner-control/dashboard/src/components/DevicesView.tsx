@@ -1,9 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import type { DeviceRecord, DeviceStatus, PlatformType } from '../types';
-import { DeviceStatusLabel, formatTimestamp, PlatformLabel } from './StatusIndicator';
+import {
+  ApprovalMethodLabel,
+  DeviceStatusLabel,
+  formatTimestamp,
+  PlatformLabel,
+} from './StatusIndicator';
 
-type DeviceActionType = 'approve' | 'reject' | 'block' | 'restore';
+type DeviceActionType = 'approve' | 'reject' | 'block' | 'restore' | 'reset';
 
 export function DevicesView({
   devices,
@@ -48,6 +53,7 @@ export function DevicesView({
       reject: 'Rejected unrecognized device registration',
       block: 'Blocked access via Owner Console',
       restore: 'Restored access via Owner Console',
+      reset: 'Reset device approval to pending via Owner Console',
     };
     setReasonInput(defaults[action]);
     setPendingModal({ device, action });
@@ -176,15 +182,20 @@ export function DevicesView({
                       )}
                     </td>
                     <td className="py-3.5 px-4 align-top">
-                      <DeviceStatusLabel status={device.status} />
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <DeviceStatusLabel status={device.status} />
+                        {device.status === 'approved' && (
+                          <ApprovalMethodLabel method={device.approvalMethod} />
+                        )}
+                      </div>
                       <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 max-w-[220px]">
                         {device.statusReason}
                       </p>
                     </td>
                     <td className="py-3.5 px-4 align-top font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
-                      <div>Seen: {formatTimestamp(device.lastSeenAt)}</div>
+                      <div>Last seen: {formatTimestamp(device.lastSeenAt)}</div>
                       <div className="text-slate-400">
-                        Reg: {formatTimestamp(device.registeredAt)}
+                        First seen: {formatTimestamp(device.firstSeenAt ?? device.registeredAt)}
                       </div>
                     </td>
                     <td className="py-3.5 px-4 align-top text-right">
@@ -229,6 +240,16 @@ export function DevicesView({
                             Restore
                           </button>
                         )}
+                        {device.status !== 'pending' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => openConfirm(device, 'reset')}
+                            className="px-2.5 py-1 rounded-md text-xs font-medium border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 disabled:opacity-50"
+                          >
+                            Reset Approval
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -248,13 +269,14 @@ export function DevicesView({
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-xl space-y-4">
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white capitalize">
-              {pendingModal.action} Installation
+              {pendingModal.action === 'reset' ? 'Reset Device Approval' : `${pendingModal.action} Installation`}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Target: <strong className="text-slate-900 dark:text-white">{pendingModal.device.deviceLabel}</strong>{' '}
-              (<span className="font-mono">{pendingModal.device.installationId}</span>). Blocking or
-              rejecting an installation prevents future authorization tokens without ever deleting local
-              device backups or IndexedDB records.
+              (<span className="font-mono">{pendingModal.device.installationId}</span>).{' '}
+              {pendingModal.action === 'reset'
+                ? 'Resetting approval moves this installation back to Pending Approval, clears active server leases, and requires explicit owner approval before future leases are issued.'
+                : 'Blocking or rejecting an installation prevents future authorization tokens without ever deleting local device backups or IndexedDB records.'}
             </p>
             <div>
               <label

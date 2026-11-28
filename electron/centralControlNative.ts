@@ -78,6 +78,9 @@ export class WindowsCentralControlVault {
   private readonly cipher: SecureVaultCipherAdapter;
   private readonly requireEncryption: boolean;
   private readonly appVersion: string;
+  private cachedVault: PersistedControlVault | null | undefined = undefined;
+  private readonly cachedDecryptedStates = new Map<string, string | null>();
+  private cachedPrivateKey: crypto.KeyObject | null = null;
 
   constructor(options: {
     vaultDirectory: string;
@@ -100,7 +103,13 @@ export class WindowsCentralControlVault {
   }
 
   private readVault(): PersistedControlVault | null {
-    if (!fs.existsSync(this.vaultFilePath)) return null;
+    if (this.cachedVault !== undefined) {
+      return this.cachedVault;
+    }
+    if (!fs.existsSync(this.vaultFilePath)) {
+      this.cachedVault = null;
+      return null;
+    }
     try {
       const raw = fs.readFileSync(this.vaultFilePath, 'utf8');
       const parsed = JSON.parse(raw) as PersistedControlVault;
@@ -110,16 +119,19 @@ export class WindowsCentralControlVault {
         parsed.publicKeyJwk &&
         typeof parsed.encryptedPrivateKeyPkcs8 === 'string'
       ) {
-        return {
+        this.cachedVault = {
           ...parsed,
           encryptedStates:
             parsed.encryptedStates && typeof parsed.encryptedStates === 'object'
               ? parsed.encryptedStates
               : {},
         };
+        return this.cachedVault;
       }
+      this.cachedVault = null;
       return null;
     } catch {
+      this.cachedVault = null;
       return null;
     }
   }
@@ -130,6 +142,7 @@ export class WindowsCentralControlVault {
     const tmpPath = `${this.vaultFilePath}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(vault, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, this.vaultFilePath);
+    this.cachedVault = vault;
   }
 
   private getOrCreateVault(): PersistedControlVault {
@@ -171,6 +184,9 @@ export class WindowsCentralControlVault {
   }
 
   private decryptPrivateKey(vault: PersistedControlVault): crypto.KeyObject {
+    if (this.cachedPrivateKey) {
+      return this.cachedPrivateKey;
+    }
     let derB64: string;
     if (vault.encryptedPrivateKeyPkcs8.startsWith('plain-dev:')) {
       if (this.requireEncryption) {
@@ -181,11 +197,12 @@ export class WindowsCentralControlVault {
       this.ensureCipherReady();
       derB64 = this.cipher.decrypt(vault.encryptedPrivateKeyPkcs8);
     }
-    return crypto.createPrivateKey({
+    this.cachedPrivateKey = crypto.createPrivateKey({
       key: Buffer.from(derB64, 'base64'),
       format: 'der',
       type: 'pkcs8',
     });
+    return this.cachedPrivateKey;
   }
 
   getDeviceIdentity(): WindowsDeviceIdentity {
@@ -224,21 +241,33 @@ export class WindowsCentralControlVault {
       : `plain-dev:${Buffer.from(value, 'utf8').toString('base64')}`;
     vault.encryptedStates[cleanKey] = encrypted;
     this.writeVault(vault);
+    this.cachedDecryptedStates.set(cleanKey, value);
   }
 
   loadState(key: string): string | null {
     const cleanKey = key.trim();
+    if (!cleanKey) return null;
+    if (this.cachedDecryptedStates.has(cleanKey)) {
+      return this.cachedDecryptedStates.get(cleanKey) ?? null;
+    }
     const vault = this.readVault();
-    if (!vault || !cleanKey) return null;
+    if (!vault) return null;
     const raw = vault.encryptedStates[cleanKey];
-    if (!raw) return null;
+    if (!raw) {
+      this.cachedDecryptedStates.set(cleanKey, null);
+      return null;
+    }
     try {
+      let decoded: string | null;
       if (raw.startsWith('plain-dev:')) {
         if (this.requireEncryption) return null;
-        return Buffer.from(raw.slice('plain-dev:'.length), 'base64').toString('utf8');
+        decoded = Buffer.from(raw.slice('plain-dev:'.length), 'base64').toString('utf8');
+      } else {
+        if (!this.cipher.isAvailable()) return null;
+        decoded = this.cipher.decrypt(raw);
       }
-      if (!this.cipher.isAvailable()) return null;
-      return this.cipher.decrypt(raw);
+      this.cachedDecryptedStates.set(cleanKey, decoded);
+      return decoded;
     } catch {
       return null;
     }
@@ -247,7 +276,9 @@ export class WindowsCentralControlVault {
   clearState(key: string): void {
     const cleanKey = key.trim();
     const vault = this.readVault();
-    if (!vault || !cleanKey) return;
+    if (!cleanKey) return;
+    this.cachedDecryptedStates.delete(cleanKey);
+    if (!vault) return;
     if (cleanKey in vault.encryptedStates) {
       delete vault.encryptedStates[cleanKey];
       this.writeVault(vault);

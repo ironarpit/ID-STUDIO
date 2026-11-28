@@ -20,7 +20,7 @@ export function OverviewView({
   data: AdminOverviewPayload;
   onNavigate: (tab: 'overview' | 'devices' | 'accounts' | 'global' | 'audit') => void;
 }) {
-  const { globalControl, stats, auditLogs, config } = data;
+  const { globalControl, approvalPolicy, stats, auditLogs, config } = data;
   const totalPlatformCount =
     stats.byPlatform.android + stats.byPlatform.windows + stats.byPlatform.web;
 
@@ -34,11 +34,11 @@ export function OverviewView({
           <ShieldCheck className="h-5 w-5 text-indigo-600 dark:text-indigo-400 mt-0.5 shrink-0" />
           <div className="text-xs leading-relaxed">
             <p className="font-semibold text-slate-900 dark:text-white">
-              Phase 1 Active — Backend Policy & Owner Console Ready
+              Owner Control Plane Active — Policy & Enrollment Ready
             </p>
             <p className="text-slate-600 dark:text-slate-300 mt-0.5">
-              Client app locking is intentionally inactive during Phase 1. Existing ID STUDIO Android,
-              Windows, and Web installations and local <code className="font-mono">BSMIQOfflineOnlyDB_v1</code> data remain untouched.
+              Existing ID STUDIO Android, Windows, and Web installations and local{' '}
+              <code className="font-mono">BSMIQOfflineOnlyDB_v1</code> data remain untouched.
             </p>
           </div>
         </div>
@@ -74,7 +74,8 @@ export function OverviewView({
             {globalControl.appEnabled ? 'Enabled' : 'Disabled Globally'}
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-            Updated {formatTimestamp(globalControl.updatedAt)}
+            Auto Accounts: {approvalPolicy?.autoApproveAccounts ? 'ON' : 'OFF'} · Auto Devices:{' '}
+            {approvalPolicy?.autoApproveDevices ? 'ON' : 'OFF'}
           </p>
         </button>
 
@@ -108,7 +109,9 @@ export function OverviewView({
             {stats.pendingDevices}
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            New devices require explicit owner authorization
+            {approvalPolicy?.autoApproveDevices
+              ? 'New verified devices auto-approve'
+              : 'New devices require explicit owner approval'}
           </p>
         </button>
 
@@ -120,8 +123,9 @@ export function OverviewView({
           <p className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {stats.approvedDevices}
           </p>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Eligible for signed short-lived access leases
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {stats.autoApprovedDevices ?? 0} automatic ·{' '}
+            {Math.max(0, stats.approvedDevices - (stats.autoApprovedDevices ?? 0))} owner-approved
           </p>
         </div>
 

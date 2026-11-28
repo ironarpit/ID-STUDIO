@@ -3,12 +3,13 @@ import { ChevronDown, ChevronRight, Search, UserPlus } from 'lucide-react';
 import type { AccountRecord, AccountStatus, DeviceRecord } from '../types';
 import {
   AccountStatusLabel,
+  ApprovalMethodLabel,
   DeviceStatusLabel,
   formatTimestamp,
   PlatformLabel,
 } from './StatusIndicator';
 
-type AccountActionType = 'approve' | 'reject' | 'revoke' | 'restore';
+type AccountActionType = 'approve' | 'reject' | 'revoke' | 'restore' | 'reset';
 
 export function AccountsView({
   accounts,
@@ -74,6 +75,7 @@ export function AccountsView({
       restore: account.googleSub
         ? 'Restored Google account authorization'
         : 'Restored Google account pre-approval',
+      reset: 'Reset Google account approval to pending via Owner Console',
     };
     setReasonInput(defaults[action]);
     setPendingModal({ account, action });
@@ -245,6 +247,12 @@ export function AccountsView({
               const rowKey = account.googleSub ?? `pre:${account.email}`;
               const linked = account.googleSub ? devicesBySub.get(account.googleSub) ?? [] : [];
               const expanded = expandedKey === rowKey;
+              const accountPlatforms = Array.from(
+                new Set([
+                  ...linked.map((d) => d.platform),
+                  ...(account.lastPlatform ? [account.lastPlatform] : []),
+                ])
+              );
               return (
                 <div key={account.accountId || rowKey} className="p-4">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -254,6 +262,14 @@ export function AccountsView({
                           {account.email}
                         </span>
                         <AccountStatusLabel status={account.status} />
+                        {(account.status === 'approved' || account.status === 'pre_approved') && (
+                          <ApprovalMethodLabel method={account.approvalMethod} />
+                        )}
+                        {accountPlatforms.map((plat) => (
+                          <span key={plat} className="inline-flex">
+                            <PlatformLabel platform={plat} />
+                          </span>
+                        ))}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                         <span>{account.displayName}</span>
@@ -276,9 +292,13 @@ export function AccountsView({
                         </button>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {account.statusReason} · Updated{' '}
+                        {account.statusReason} · First seen{' '}
                         <span className="font-mono tabular-nums">
-                          {formatTimestamp(account.updatedAt)}
+                          {formatTimestamp(account.firstSeenAt ?? account.createdAt)}
+                        </span>{' '}
+                        · Last seen{' '}
+                        <span className="font-mono tabular-nums">
+                          {formatTimestamp(account.lastSeenAt)}
                         </span>
                       </p>
                     </div>
@@ -328,6 +348,16 @@ export function AccountsView({
                           {account.googleSub ? 'Restore Account' : 'Restore Pre-Approval'}
                         </button>
                       )}
+                      {account.status !== 'pending' && Boolean(account.googleSub) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openConfirm(account, 'reset')}
+                          className="px-3 py-1.5 rounded-md text-xs font-medium border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 disabled:opacity-50"
+                        >
+                          Reset Approval
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -375,12 +405,15 @@ export function AccountsView({
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-xl space-y-4">
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white capitalize">
-              {pendingModal.action} Google Account
+              {pendingModal.action === 'reset'
+                ? 'Reset Account Approval'
+                : `${pendingModal.action} Google Account`}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Account: <strong className="text-slate-900 dark:text-white">{pendingModal.account.email}</strong>.
-              Revoking or rejecting an account immediately blocks new lease authorizations across all
-              linked installations without erasing local app databases.
+              Account: <strong className="text-slate-900 dark:text-white">{pendingModal.account.email}</strong>.{' '}
+              {pendingModal.action === 'reset'
+                ? 'Resetting approval moves this Google account back to Pending Approval and clears active leases on linked installations until explicitly re-approved.'
+                : 'Revoking or rejecting an account immediately blocks new lease authorizations across all linked installations without erasing local app databases.'}
             </p>
             <div>
               <label

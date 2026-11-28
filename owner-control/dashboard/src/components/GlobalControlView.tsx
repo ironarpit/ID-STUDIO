@@ -8,6 +8,7 @@ export function GlobalControlView({
   data,
   busy,
   onUpdateGlobal,
+  onUpdateApprovalPolicy,
 }: {
   data: AdminOverviewPayload;
   busy: boolean;
@@ -18,14 +19,32 @@ export function GlobalControlView({
     confirm?: boolean;
     reauthCredential?: string;
   }) => Promise<void>;
+  onUpdateApprovalPolicy: (params: {
+    autoApproveAccounts: boolean;
+    autoApproveDevices: boolean;
+    reason?: string;
+  }) => Promise<void>;
 }) {
-  const { globalControl, session, config } = data;
+  const { globalControl, approvalPolicy, session, config } = data;
   const [confirmMode, setConfirmMode] = useState<'enable' | 'disable' | null>(null);
   const [confirmationPhrase, setConfirmationPhrase] = useState('');
   const [reason, setReason] = useState('');
   const [reauthToken, setReauthToken] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [localError, setLocalError] = useState<string | null>(null);
+
+  const [autoAccountsDraft, setAutoAccountsDraft] = useState<boolean>(
+    Boolean(approvalPolicy?.autoApproveAccounts)
+  );
+  const [autoDevicesDraft, setAutoDevicesDraft] = useState<boolean>(
+    Boolean(approvalPolicy?.autoApproveDevices)
+  );
+  const [policyReason, setPolicyReason] = useState('');
+
+  useEffect(() => {
+    setAutoAccountsDraft(Boolean(approvalPolicy?.autoApproveAccounts));
+    setAutoDevicesDraft(Boolean(approvalPolicy?.autoApproveDevices));
+  }, [approvalPolicy?.autoApproveAccounts, approvalPolicy?.autoApproveDevices]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 5000);
@@ -288,6 +307,140 @@ export function GlobalControlView({
           </div>
         </div>
       )}
+
+      {/* Automatic Approval Policies Card */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Enrollment Automation Policy
+            </p>
+            <h2 className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
+              Automatic Approval Policies
+            </h2>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Allow new Android APK and Windows Electron EXE users to sign in with Google and receive
+              immediate authorization without waiting for manual review. Changes apply to future
+              registrations only; explicit owner blocks, rejections, or account revocations always
+              override automatic approval.
+            </p>
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
+          {/* Switch 1: Auto-Approve New Google Accounts */}
+          <div className="py-4 flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="text-sm font-medium text-slate-900 dark:text-white">
+                Auto-Approve New Google Accounts
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                When ON, verified new Google sign-ins create an approved account automatically. Rejected
+                or revoked accounts are never auto-approved.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoAccountsDraft}
+              aria-label="Auto-Approve New Google Accounts"
+              disabled={busy}
+              onClick={() => setAutoAccountsDraft((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 ${
+                autoAccountsDraft ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  autoAccountsDraft ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Switch 2: Auto-Approve New Devices */}
+          <div className="py-4 flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="text-sm font-medium text-slate-900 dark:text-white">
+                Auto-Approve New Devices
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                When ON, new Android and Windows installations signed in with a non-restricted Google
+                account are approved automatically. Previously blocked or rejected devices stay blocked.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoDevicesDraft}
+              aria-label="Auto-Approve New Devices"
+              disabled={busy}
+              onClick={() => setAutoDevicesDraft((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 ${
+                autoDevicesDraft ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  autoDevicesDraft ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="approval-policy-reason"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+            >
+              Policy Change Audit Note (Optional)
+            </label>
+            <input
+              id="approval-policy-reason"
+              type="text"
+              maxLength={240}
+              value={policyReason}
+              onChange={(e) => setPolicyReason(e.target.value)}
+              placeholder="e.g., Enable self-service onboarding for new store staff"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400"
+            />
+          </div>
+          <div className="flex sm:justify-end">
+            <button
+              type="button"
+              disabled={
+                busy ||
+                (autoAccountsDraft === Boolean(approvalPolicy?.autoApproveAccounts) &&
+                  autoDevicesDraft === Boolean(approvalPolicy?.autoApproveDevices))
+              }
+              onClick={() =>
+                void onUpdateApprovalPolicy({
+                  autoApproveAccounts: autoAccountsDraft,
+                  autoApproveDevices: autoDevicesDraft,
+                  reason:
+                    policyReason.trim() ||
+                    `Auto-Approve Accounts=${autoAccountsDraft ? 'ON' : 'OFF'}, Devices=${autoDevicesDraft ? 'ON' : 'OFF'}`,
+                }).then(() => setPolicyReason(''))
+              }
+              className="w-full sm:w-auto px-4 py-2 rounded-md text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {busy ? 'Saving Policy…' : 'Save Approval Policy'}
+            </button>
+          </div>
+        </div>
+
+        {approvalPolicy?.updatedAt && (
+          <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            Active policy: Accounts {approvalPolicy.autoApproveAccounts ? 'AUTO' : 'MANUAL'} · Devices{' '}
+            {approvalPolicy.autoApproveDevices ? 'AUTO' : 'MANUAL'} · Updated{' '}
+            {formatTimestamp(approvalPolicy.updatedAt)} by {approvalPolicy.updatedByEmail}
+          </p>
+        )}
+      </section>
 
       {/* Safety Guarantees */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 text-xs text-slate-600 dark:text-slate-300 space-y-2">

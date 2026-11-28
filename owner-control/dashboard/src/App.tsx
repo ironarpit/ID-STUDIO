@@ -22,6 +22,7 @@ import {
   preApproveAccount,
   signInWithGoogleCredential,
   signOutOwner,
+  updateApprovalPolicy,
   updateGlobalControl,
 } from './api';
 import { AccountsView } from './components/AccountsView';
@@ -159,7 +160,7 @@ export default function App() {
 
   const handleDeviceAction = async (params: {
     installationId: string;
-    action: 'approve' | 'reject' | 'block' | 'restore';
+    action: 'approve' | 'reject' | 'block' | 'restore' | 'reset';
     reason: string;
   }) => {
     if (!overview) return;
@@ -183,7 +184,7 @@ export default function App() {
     googleSub?: string | null;
     accountId?: string;
     email?: string;
-    action: 'approve' | 'reject' | 'revoke' | 'restore';
+    action: 'approve' | 'reject' | 'revoke' | 'restore' | 'reset';
     reason: string;
   }) => {
     if (!overview) return;
@@ -220,6 +221,32 @@ export default function App() {
       );
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'User pre-approval failed.');
+      throw err;
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleUpdateApprovalPolicy = async (params: {
+    autoApproveAccounts: boolean;
+    autoApproveDevices: boolean;
+    reason?: string;
+  }) => {
+    if (!overview) return;
+    setActionBusy(true);
+    try {
+      await updateApprovalPolicy({
+        csrfToken: overview.session.csrfToken,
+        ...params,
+      });
+      const updated = await fetchAdminOverview();
+      setOverview(updated);
+      showToast(
+        'success',
+        `Updated enrollment policies: Accounts ${params.autoApproveAccounts ? 'Auto' : 'Manual'}, Devices ${params.autoApproveDevices ? 'Auto' : 'Manual'}.`
+      );
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to update approval policy.');
       throw err;
     } finally {
       setActionBusy(false);
@@ -475,6 +502,7 @@ export default function App() {
               data={overview}
               busy={actionBusy}
               onUpdateGlobal={handleGlobalUpdate}
+              onUpdateApprovalPolicy={handleUpdateApprovalPolicy}
             />
           )}
           {activeTab === 'audit' && <AuditHistoryView auditLogs={overview.auditLogs} />}

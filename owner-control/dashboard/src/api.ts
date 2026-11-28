@@ -1,4 +1,4 @@
-import type { AdminOverviewPayload, OwnerPublicConfig } from './types';
+import type { AdminOverviewPayload, ApprovalPolicyState, OwnerPublicConfig } from './types';
 
 const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_OWNER_CONTROL_API_BASE ?? '').replace(/\/+$/, '');
 
@@ -106,10 +106,43 @@ export async function updateGlobalControl(params: {
   await parseResponse(res);
 }
 
+export async function fetchApprovalPolicy(): Promise<{
+  ok: boolean;
+  approvalPolicy: ApprovalPolicyState;
+}> {
+  const res = await fetch(buildUrl('/api/admin/approval-policy'), {
+    method: 'GET',
+    credentials: 'include',
+  });
+  return parseResponse(res);
+}
+
+export async function updateApprovalPolicy(params: {
+  csrfToken: string;
+  autoApproveAccounts?: boolean;
+  autoApproveDevices?: boolean;
+  reason?: string;
+}): Promise<{ ok: boolean; approvalPolicy: ApprovalPolicyState }> {
+  const res = await fetch(buildUrl('/api/admin/approval-policy'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': params.csrfToken,
+    },
+    body: JSON.stringify({
+      autoApproveAccounts: params.autoApproveAccounts,
+      autoApproveDevices: params.autoApproveDevices,
+      reason: params.reason,
+    }),
+  });
+  return parseResponse(res);
+}
+
 export async function performDeviceAction(params: {
   csrfToken: string;
   installationId: string;
-  action: 'approve' | 'reject' | 'block' | 'restore';
+  action: 'approve' | 'reject' | 'block' | 'restore' | 'reset';
   reason: string;
 }): Promise<void> {
   const res = await fetch(buildUrl('/api/admin/device/action'), {
@@ -153,7 +186,7 @@ export async function performAccountAction(params: {
   googleSub?: string | null;
   accountId?: string;
   email?: string;
-  action: 'approve' | 'reject' | 'revoke' | 'restore';
+  action: 'approve' | 'reject' | 'revoke' | 'restore' | 'reset';
   reason: string;
 }): Promise<void> {
   const res = await fetch(buildUrl('/api/admin/account/action'), {

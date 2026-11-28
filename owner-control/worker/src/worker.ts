@@ -579,6 +579,71 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
           );
         }
 
+        // 4b. GET & POST /api/admin/approval-policy — Owner-only auto-approval switches
+        if (method === 'GET' && path === '/api/admin/approval-policy') {
+          const sessionHash = await getRequestSessionHash();
+          if (!sessionHash) {
+            return applySecurityHeaders(apiJson({ error: 'unauthorized' }, 401), originCheck.corsOrigin);
+          }
+          const doRes = await stub.fetch(
+            `https://do.internal/internal/admin/approval-policy?sessionHash=${encodeURIComponent(sessionHash)}`,
+            { method: 'GET' }
+          );
+          const doBody = await doRes.json();
+          return applySecurityHeaders(apiJson(doBody, doRes.status), originCheck.corsOrigin);
+        }
+
+        if (method === 'POST' && path === '/api/admin/approval-policy') {
+          const sessionHash = await getRequestSessionHash();
+          if (!sessionHash) {
+            return applySecurityHeaders(apiJson({ error: 'unauthorized' }, 401), originCheck.corsOrigin);
+          }
+          const rl = await enforceRateLimit({
+            stub,
+            bucket: `admin_write:${ipHash}`,
+            limit: 60,
+            windowSeconds: 60,
+            ipHash,
+          });
+          if (!rl.allowed) {
+            return applySecurityHeaders(
+              apiJson(
+                { error: 'rate_limit_exceeded', retryAfterSeconds: rl.retryAfterSeconds },
+                429,
+                { 'Retry-After': String(rl.retryAfterSeconds) }
+              ),
+              originCheck.corsOrigin
+            );
+          }
+
+          let body: {
+            autoApproveAccounts?: unknown;
+            autoApproveDevices?: unknown;
+            reason?: string;
+          } = {};
+          try {
+            body = (await request.json()) as typeof body;
+          } catch {
+            return applySecurityHeaders(apiJson({ error: 'invalid_json' }, 400), originCheck.corsOrigin);
+          }
+
+          const csrfToken = request.headers.get('x-csrf-token') ?? '';
+          const doRes = await stub.fetch('https://do.internal/internal/admin/approval-policy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionHash,
+              csrfToken,
+              autoApproveAccounts: body.autoApproveAccounts,
+              autoApproveDevices: body.autoApproveDevices,
+              reason: body.reason,
+              ipHash,
+            }),
+          });
+          const doBody = await doRes.json();
+          return applySecurityHeaders(apiJson(doBody, doRes.status), originCheck.corsOrigin);
+        }
+
         // 5. POST /api/admin/global — Toggle global ON/OFF (fresh auth enforced on disable)
         if (method === 'POST' && path === '/api/admin/global') {
           const sessionHash = await getRequestSessionHash();
