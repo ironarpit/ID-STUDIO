@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  isTrustedElectronAppUrl,
   runDesktopPkceOAuthFlow,
   WindowsCentralControlVault,
 } from './centralControlNative';
@@ -62,14 +63,11 @@ function getDevServerOrigin(): string | null {
 }
 
 function isTrustedOrigin(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.origin === APP_ORIGIN) return true;
-    const devOrigin = getDevServerOrigin();
-    return Boolean(devOrigin && parsed.origin === devOrigin);
-  } catch {
-    return false;
-  }
+  return isTrustedElectronAppUrl(rawUrl, {
+    appScheme: APP_SCHEME,
+    appHost: APP_HOST,
+    devOrigin: getDevServerOrigin(),
+  });
 }
 
 function openApprovedExternalUrl(rawUrl: string): void {
@@ -227,9 +225,16 @@ if (!gotSingleInstanceLock) {
     });
 
     const assertTrustedSender = (event: Electron.IpcMainInvokeEvent) => {
-      const senderUrl = event.senderFrame?.url || '';
+      if (
+        event.senderFrame &&
+        event.sender?.mainFrame &&
+        event.senderFrame !== event.sender.mainFrame
+      ) {
+        throw new Error('Untrusted iframe IPC sender rejected.');
+      }
+      const senderUrl = event.senderFrame?.url || event.sender?.getURL?.() || '';
       if (!isTrustedOrigin(senderUrl)) {
-        throw new Error('Untrusted IPC origin rejected.');
+        throw new Error(`Untrusted IPC origin rejected (${senderUrl || 'empty'}).`);
       }
     };
 

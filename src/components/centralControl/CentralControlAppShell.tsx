@@ -16,6 +16,31 @@ interface CentralControlActiveGateProps {
 }
 
 const BACKGROUND_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+export const STARTUP_CHECK_TIMEOUT_MS = 15_000;
+
+export async function evaluateAccessWithTimeout(
+  client: Pick<CentralControlClient, 'evaluateAccess'>,
+  options: { forceOnlineRefresh: boolean; timeoutMs?: number }
+): Promise<CentralControlStatusSnapshot> {
+  const timeoutMs = options.timeoutMs ?? STARTUP_CHECK_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      client.evaluateAccess({ forceOnlineRefresh: options.forceOnlineRefresh }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error(
+              'Startup authorization check timed out. Check your internet connection or retry.'
+            )
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
   config,
@@ -40,14 +65,34 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
       setBusy(true);
       setActionError(null);
       try {
-        const result = await client.evaluateAccess({ forceOnlineRefresh });
+        const result = await evaluateAccessWithTimeout(client, {
+          forceOnlineRefresh,
+          timeoutMs: STARTUP_CHECK_TIMEOUT_MS,
+        });
         if (mountedRef.current) {
           setSnapshot(result);
         }
       } catch (err) {
+        const errMsg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to evaluate device authorization.';
         if (mountedRef.current) {
-          setActionError(
-            err instanceof Error ? err.message : 'Unable to evaluate device authorization.'
+          setActionError(errMsg);
+          setSnapshot((prev) =>
+            prev.screen === 'checking'
+              ? {
+                  screen: 'connection_required',
+                  enforcementActive: true,
+                  authorized: false,
+                  offlineMode: true,
+                  inGracePeriod: false,
+                  message: errMsg,
+                  serverCode: 'startup_check_failed',
+                  platform: config.targetPlatform,
+                  lastCheckedAtMs: Date.now(),
+                }
+              : prev
           );
         }
       } finally {
@@ -56,7 +101,7 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
         }
       }
     },
-    [client]
+    [client, config.targetPlatform]
   );
 
   useEffect(() => {
@@ -68,11 +113,16 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
     };
 
     const intervalId = window.setInterval(() => {
-      void client.evaluateAccess({ forceOnlineRefresh: false }).then((res) => {
-        if (mountedRef.current) {
-          setSnapshot(res);
-        }
-      });
+      void client
+        .evaluateAccess({ forceOnlineRefresh: false })
+        .then((res) => {
+          if (mountedRef.current) {
+            setSnapshot(res);
+          }
+        })
+        .catch(() => {
+          // Next interactive or online refresh handles transient background errors
+        });
     }, BACKGROUND_CHECK_INTERVAL_MS);
 
     window.addEventListener('online', handleOnline);

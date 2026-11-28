@@ -4,6 +4,30 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+export function isTrustedElectronAppUrl(
+  rawUrl: string,
+  options?: { appScheme?: string; appHost?: string; devOrigin?: string | null }
+): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const appScheme = (options?.appScheme ?? 'app').toLowerCase();
+  const appHost = (options?.appHost ?? 'idstudio').toLowerCase();
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.protocol === `${appScheme}:` &&
+      parsed.hostname.toLowerCase() === appHost &&
+      parsed.port === '' &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return true;
+    }
+    return Boolean(options?.devOrigin && parsed.origin === options.devOrigin);
+  } catch {
+    return false;
+  }
+}
+
 export interface SecureVaultCipherAdapter {
   isAvailable: () => boolean;
   encrypt: (plaintext: string) => string;

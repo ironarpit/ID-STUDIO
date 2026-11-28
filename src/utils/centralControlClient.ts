@@ -80,7 +80,10 @@ export interface CentralControlClientDeps {
   fetchFn?: typeof fetch;
   nowMs?: () => number;
   isOnline?: () => boolean;
+  requestTimeoutMs?: number;
 }
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
 
 export class CentralControlClient {
   private readonly config: CentralControlRuntimeConfig;
@@ -88,6 +91,7 @@ export class CentralControlClient {
   private readonly fetchFn: typeof fetch;
   private readonly nowMs: () => number;
   private readonly isOnlineFn: () => boolean;
+  private readonly requestTimeoutMs: number;
   private cachedIdentity: NativeDeviceIdentity | null = null;
   private discoveredClientIds: { android?: string | null; windows?: string | null } = {};
   private discoveredLeasePublicKeyJwk: JsonWebKey | null = null;
@@ -100,6 +104,7 @@ export class CentralControlClient {
     this.nowMs = deps?.nowMs ?? (() => Date.now());
     this.isOnlineFn =
       deps?.isOnline ?? (() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
+    this.requestTimeoutMs = deps?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
   public isEnforcementActive(): boolean {
@@ -157,19 +162,34 @@ export class CentralControlClient {
     if (!base) {
       throw new Error('VITE_OWNER_CONTROL_URL is not configured.');
     }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId =
+      controller && this.requestTimeoutMs > 0
+        ? setTimeout(() => controller.abort(), this.requestTimeoutMs)
+        : null;
     let response: Response;
     try {
       response = await this.fetchFn(`${base}${path}`, {
         ...init,
+        signal: init?.signal ?? controller?.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(init?.headers ?? {}),
         },
       });
     } catch (err) {
+      const isAbort =
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError');
       throw new NetworkUnavailableError(
-        err instanceof Error ? err.message : 'Network connection unavailable.'
+        isAbort
+          ? 'Central Control server request timed out.'
+          : err instanceof Error
+            ? err.message
+            : 'Network connection unavailable.'
       );
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
 
     if (response.status === 429 || response.status >= 500) {
@@ -583,7 +603,26 @@ export class CentralControlClient {
       };
     }
 
-    const identity = await this.ensureIdentity();
+    let identity: NativeDeviceIdentity;
+    try {
+      identity = await this.ensureIdentity();
+    } catch (err) {
+      return {
+        screen: 'connection_required',
+        enforcementActive: true,
+        authorized: false,
+        offlineMode: !this.isOnlineFn(),
+        inGracePeriod: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to initialize native device credentials.',
+        serverCode: 'native_identity_error',
+        platform: this.config.targetPlatform,
+        lastCheckedAtMs: this.nowMs(),
+      };
+    }
+
     const profile = await this.loadProfile();
     const snapshot = await this.loadLeaseSnapshot();
 
@@ -685,7 +724,9 @@ export class CentralControlClient {
           identity,
           profile,
           snapshot,
-          'Unable to reach Central Control server; using verified offline state.'
+          snapshot
+            ? 'Unable to reach Central Control server; using verified offline state.'
+            : err.message || 'Unable to reach Central Control server.'
         );
       }
       return this.evaluateOfflineFallback(

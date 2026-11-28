@@ -72,6 +72,24 @@ function extractNativeError(err: unknown, fallback: string): Error {
   return new Error(fallback);
 }
 
+const NATIVE_IPC_TIMEOUT_MS = 8000;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function resolveDefaultNativeBridge(): CentralControlNativeBridge | null {
   const platform = getAppPlatform();
 
@@ -79,14 +97,22 @@ export function resolveDefaultNativeBridge(): CentralControlNativeBridge | null 
     return {
       getDeviceIdentity: async () => {
         try {
-          return await AndroidCentralControl.getDeviceIdentity();
+          return await withTimeout(
+            AndroidCentralControl.getDeviceIdentity(),
+            NATIVE_IPC_TIMEOUT_MS,
+            'Android Keystore identity check'
+          );
         } catch (err) {
           throw extractNativeError(err, 'Failed to read Android Keystore device identity.');
         }
       },
       signChallenge: async (payload: string) => {
         try {
-          const res = await AndroidCentralControl.signChallenge({ payload });
+          const res = await withTimeout(
+            AndroidCentralControl.signChallenge({ payload }),
+            NATIVE_IPC_TIMEOUT_MS,
+            'Android challenge signature'
+          );
           return res.signature;
         } catch (err) {
           throw extractNativeError(err, 'Failed to sign device authorization challenge.');
@@ -118,14 +144,26 @@ export function resolveDefaultNativeBridge(): CentralControlNativeBridge | null 
         }
       },
       saveEncryptedState: async (key: string, value: string) => {
-        await AndroidCentralControl.saveEncryptedState({ key, value });
+        await withTimeout(
+          AndroidCentralControl.saveEncryptedState({ key, value }),
+          NATIVE_IPC_TIMEOUT_MS,
+          'Android encrypted state save'
+        );
       },
       loadEncryptedState: async (key: string) => {
-        const res = await AndroidCentralControl.loadEncryptedState({ key });
+        const res = await withTimeout(
+          AndroidCentralControl.loadEncryptedState({ key }),
+          NATIVE_IPC_TIMEOUT_MS,
+          'Android encrypted state load'
+        );
         return res?.value ?? null;
       },
       clearEncryptedState: async (key: string) => {
-        await AndroidCentralControl.clearEncryptedState({ key });
+        await withTimeout(
+          AndroidCentralControl.clearEncryptedState({ key }),
+          NATIVE_IPC_TIMEOUT_MS,
+          'Android encrypted state clear'
+        );
       },
     };
   }
@@ -133,10 +171,28 @@ export function resolveDefaultNativeBridge(): CentralControlNativeBridge | null 
   if (platform === 'electron' && typeof window !== 'undefined' && window.electronAPI?.centralControl) {
     const bridge = window.electronAPI.centralControl;
     return {
-      getDeviceIdentity: () => bridge.getDeviceIdentity(),
+      getDeviceIdentity: async () => {
+        try {
+          return await withTimeout(
+            bridge.getDeviceIdentity(),
+            NATIVE_IPC_TIMEOUT_MS,
+            'Windows DPAPI device identity check'
+          );
+        } catch (err) {
+          throw extractNativeError(err, 'Failed to read Windows DPAPI device identity.');
+        }
+      },
       signChallenge: async (payload: string) => {
-        const res = await bridge.signChallenge(payload);
-        return res.signature;
+        try {
+          const res = await withTimeout(
+            bridge.signChallenge(payload),
+            NATIVE_IPC_TIMEOUT_MS,
+            'Windows device challenge signature'
+          );
+          return res.signature;
+        } catch (err) {
+          throw extractNativeError(err, 'Failed to sign Windows device challenge.');
+        }
       },
       signInWithGoogle: async ({ windowsDesktopClientId, workerBaseUrl }) => {
         const cleanId = sanitizeOAuthClientId(windowsDesktopClientId);
@@ -160,14 +216,26 @@ export function resolveDefaultNativeBridge(): CentralControlNativeBridge | null 
         }
       },
       saveEncryptedState: async (key: string, value: string) => {
-        await bridge.saveEncryptedState(key, value);
+        await withTimeout(
+          bridge.saveEncryptedState(key, value),
+          NATIVE_IPC_TIMEOUT_MS,
+          'Windows DPAPI state save'
+        );
       },
       loadEncryptedState: async (key: string) => {
-        const res = await bridge.loadEncryptedState(key);
+        const res = await withTimeout(
+          bridge.loadEncryptedState(key),
+          NATIVE_IPC_TIMEOUT_MS,
+          'Windows DPAPI state load'
+        );
         return res?.value ?? null;
       },
       clearEncryptedState: async (key: string) => {
-        await bridge.clearEncryptedState(key);
+        await withTimeout(
+          bridge.clearEncryptedState(key),
+          NATIVE_IPC_TIMEOUT_MS,
+          'Windows DPAPI state clear'
+        );
       },
     };
   }
