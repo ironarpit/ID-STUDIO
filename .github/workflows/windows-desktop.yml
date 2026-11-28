@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      controlled_build:
+        description: 'Enable Owner Control enforcement (controlled test build)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +23,56 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve Central Control build mode
+        id: build_mode
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CONTROLLED: ${{ inputs.controlled_build }}
+          VAR_WINDOWS_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID || vars.GOOGLE_DESKTOP_CLIENT_ID }}
+          VAR_LEASE_PUBLIC_KEY: ${{ vars.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY }}
+        run: |
+          if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_CONTROLLED -eq "true") {
+            $winClientId = if ($env:VAR_WINDOWS_DESKTOP_CLIENT_ID) { ($env:VAR_WINDOWS_DESKTOP_CLIENT_ID -replace '[\r\n]+', '').Trim() } else { "" }
+            $leasePubKey = if ($env:VAR_LEASE_PUBLIC_KEY) { ($env:VAR_LEASE_PUBLIC_KEY -replace '[\r\n]+', ' ').Trim() } else { "" }
+            "controlled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "ARTIFACT_NAME=ID-STUDIO-Windows-Controlled-Installer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_CENTRAL_CONTROL_ENABLED=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_OWNER_CONTROL_URL=https://id-studio-owner-control.ironarpit.workers.dev" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID=$winClientId" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY=$leasePubKey" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "Build mode: CONTROLLED TEST BUILD (Owner Control enforcement ENABLED)"
+          } else {
+            "controlled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "ARTIFACT_NAME=ID-STUDIO-Windows-Installer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_CENTRAL_CONTROL_ENABLED=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_OWNER_CONTROL_URL=" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID=" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY=" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "Build mode: ORDINARY RELEASE BUILD (Owner Control enforcement DISABLED)"
+          }
+
+      - name: Validate controlled build Google OAuth variables
+        if: steps.build_mode.outputs.controlled == 'true'
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID)) {
+            Write-Error "Missing GitHub Actions variable VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID (or GOOGLE_DESKTOP_CLIENT_ID) required for controlled Windows Google Sign-In."
+            exit 1
+          }
+          if ($env:VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID -match 'REPLACE_WITH|PLACEHOLDER') {
+            Write-Error "VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID contains a placeholder value."
+            exit 1
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY)) {
+          @'
+          const jwk = JSON.parse(process.env.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY);
+          if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y || "d" in jwk) {
+            throw new Error("VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY must be a public ECDSA P-256 JWK without private key field d.");
+          }
+          '@ | node -
+          }
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -50,6 +106,31 @@ jobs:
       - name: Build Electron main and preload
         run: npm run build:electron
 
+      - name: Verify built bundles Central Control state & secret hygiene
+        shell: pwsh
+        run: |
+          @'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+            const p = path.join(d, e.name);
+            return e.isDirectory() ? walk(p) : [p];
+          });
+          const files = [...walk("dist"), ...walk("dist-electron")].filter((f) => /\.(js|cjs|html)$/.test(f));
+          const combined = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+          for (const s of ["LEASE_SIGNING_PRIVATE_JWK", "LEASE_SIGNING_SECRET", "GOOGLE_DESKTOP_CLIENT_SECRET", "ID_STUDIO_ANDROID_KEYSTORE"]) {
+            if (combined.includes(s)) throw new Error("Forbidden secret marker found in packaged bundles: " + s);
+          }
+          const hasWorkerUrl = combined.includes("https://id-studio-owner-control.ironarpit.workers.dev");
+          const controlled = process.env.VITE_CENTRAL_CONTROL_ENABLED === "true";
+          if (controlled && !hasWorkerUrl) {
+            throw new Error("Controlled build missing VITE_OWNER_CONTROL_URL in compiled bundle.");
+          }
+          if (!controlled && hasWorkerUrl) {
+            throw new Error("Ordinary build must not enable Worker URL.");
+          }
+          '@ | node -
+
       - name: Package Windows NSIS installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -76,7 +157,7 @@ jobs:
       - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ID-STUDIO-Windows-Installer
+          name: ${{ env.ARTIFACT_NAME }}
           path: release/*.exe
           if-no-files-found: error
           retention-days: 30

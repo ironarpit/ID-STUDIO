@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      controlled_build:
+        description: 'Enable Owner Control enforcement (controlled test build)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +23,66 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve Central Control build mode
+        id: build_mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CONTROLLED: ${{ inputs.controlled_build }}
+          VAR_ANDROID_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_ANDROID_WEB_CLIENT_ID || vars.GOOGLE_CLIENT_ID }}
+          VAR_LEASE_PUBLIC_KEY: ${{ vars.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CONTROLLED" = "true" ]; then
+            echo "controlled=true" >> "$GITHUB_OUTPUT"
+            echo "ARTIFACT_NAME=id-studio-controlled-release-apk" >> "$GITHUB_ENV"
+            echo "VITE_CENTRAL_CONTROL_ENABLED=true" >> "$GITHUB_ENV"
+            echo "VITE_OWNER_CONTROL_URL=https://id-studio-owner-control.ironarpit.workers.dev" >> "$GITHUB_ENV"
+            {
+              echo "VITE_GOOGLE_ANDROID_WEB_CLIENT_ID<<EOF_ANDROID_CLIENT"
+              printf '%s\n' "$VAR_ANDROID_WEB_CLIENT_ID"
+              echo "EOF_ANDROID_CLIENT"
+            } >> "$GITHUB_ENV"
+            if [ -n "$VAR_LEASE_PUBLIC_KEY" ]; then
+              {
+                echo "VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY<<EOF_LEASE_KEY"
+                printf '%s\n' "$VAR_LEASE_PUBLIC_KEY"
+                echo "EOF_LEASE_KEY"
+              } >> "$GITHUB_ENV"
+            else
+              echo "VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY=" >> "$GITHUB_ENV"
+            fi
+            echo "Build mode: CONTROLLED TEST BUILD (Owner Control enforcement ENABLED)"
+          else
+            echo "controlled=false" >> "$GITHUB_OUTPUT"
+            echo "ARTIFACT_NAME=id-studio-release-apk" >> "$GITHUB_ENV"
+            echo "VITE_CENTRAL_CONTROL_ENABLED=false" >> "$GITHUB_ENV"
+            echo "VITE_OWNER_CONTROL_URL=" >> "$GITHUB_ENV"
+            echo "VITE_GOOGLE_ANDROID_WEB_CLIENT_ID=" >> "$GITHUB_ENV"
+            echo "VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY=" >> "$GITHUB_ENV"
+            echo "Build mode: ORDINARY RELEASE BUILD (Owner Control enforcement DISABLED)"
+          fi
+
+      - name: Validate controlled build Google OAuth variables
+        if: steps.build_mode.outputs.controlled == 'true'
+        run: |
+          if [ -z "${VITE_GOOGLE_ANDROID_WEB_CLIENT_ID:-}" ]; then
+            echo "::error::Missing GitHub Actions variable VITE_GOOGLE_ANDROID_WEB_CLIENT_ID (or GOOGLE_CLIENT_ID) required for controlled Android Google Sign-In."
+            exit 1
+          fi
+          case "$VITE_GOOGLE_ANDROID_WEB_CLIENT_ID" in
+            *REPLACE_WITH*|*PLACEHOLDER*)
+              echo "::error::VITE_GOOGLE_ANDROID_WEB_CLIENT_ID contains a placeholder value."
+              exit 1
+              ;;
+          esac
+          if [ -n "${VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY:-}" ]; then
+            node -e '
+              const jwk = JSON.parse(process.env.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY);
+              if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y || "d" in jwk) {
+                throw new Error("VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY must be a public ECDSA P-256 JWK without private key field d.");
+              }
+            '
+          fi
 
       - name: Validate mandatory Android signing secrets
         env:
@@ -87,6 +153,30 @@ jobs:
       - name: Build application
         run: npm run build
 
+      - name: Verify built web bundle Central Control state & secret hygiene
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+              const p = path.join(d, e.name);
+              return e.isDirectory() ? walk(p) : [p];
+            });
+            const files = walk("dist").filter((f) => /\.(js|html)$/.test(f));
+            const combined = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+            for (const s of ["LEASE_SIGNING_PRIVATE_JWK", "LEASE_SIGNING_SECRET", "GOOGLE_DESKTOP_CLIENT_SECRET", "ID_STUDIO_ANDROID_KEYSTORE"]) {
+              if (combined.includes(s)) throw new Error("Forbidden secret marker found in dist/: " + s);
+            }
+            const hasWorkerUrl = combined.includes("https://id-studio-owner-control.ironarpit.workers.dev");
+            const controlled = process.env.VITE_CENTRAL_CONTROL_ENABLED === "true";
+            if (controlled && !hasWorkerUrl) {
+              throw new Error("Controlled build missing VITE_OWNER_CONTROL_URL in compiled bundle.");
+            }
+            if (!controlled && hasWorkerUrl) {
+              throw new Error("Ordinary build must not enable Worker URL.");
+            }
+          '
+
       - name: Sync Capacitor Android project
         env:
           CI: 'true'
@@ -145,7 +235,7 @@ jobs:
       - name: Upload signed Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: id-studio-release-apk
+          name: ${{ env.ARTIFACT_NAME }}
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30

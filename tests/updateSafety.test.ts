@@ -103,3 +103,31 @@ test('rejects changed Android package ID or missing signing secrets in workflows
   const gitignore = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
   assert.doesNotThrow(() => verifyGitignoreSafety(gitignore));
 });
+
+test('Android and Windows workflows default ordinary builds to disabled and enable Owner Control only on opt-in workflow_dispatch', () => {
+  const androidWf = fs.readFileSync(path.join(ROOT, '.github/workflows/android-apk.yml'), 'utf8');
+  const windowsWf = fs.readFileSync(path.join(ROOT, '.github/workflows/windows-desktop.yml'), 'utf8');
+
+  for (const [name, wf] of [
+    ['android-apk.yml', androidWf],
+    ['windows-desktop.yml', windowsWf],
+  ] as const) {
+    assert.match(wf, /workflow_dispatch:\s+inputs:\s+controlled_build:/, `${name} must expose controlled_build boolean input`);
+    assert.match(wf, /default:\s*false/, `${name} controlled_build input must default to false`);
+    assert.match(wf, /VITE_CENTRAL_CONTROL_ENABLED=false/, `${name} must disable enforcement for ordinary builds`);
+    assert.match(wf, /VITE_CENTRAL_CONTROL_ENABLED=true/, `${name} must enable enforcement when controlled_build=true`);
+    assert.match(
+      wf,
+      /VITE_OWNER_CONTROL_URL=https:\/\/id-studio-owner-control\.ironarpit\.workers\.dev/,
+      `${name} must point controlled builds at production Worker URL`
+    );
+    assert.doesNotMatch(
+      wf,
+      /secrets\.GOOGLE_DESKTOP_CLIENT_SECRET|secrets\.LEASE_SIGNING_PRIVATE_JWK/,
+      `${name} must never pass Cloudflare server secrets into client builds`
+    );
+  }
+
+  assert.match(androidWf, /vars\.VITE_GOOGLE_ANDROID_WEB_CLIENT_ID/);
+  assert.match(windowsWf, /vars\.VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID/);
+});
