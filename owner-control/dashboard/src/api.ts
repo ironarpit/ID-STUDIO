@@ -128,10 +128,32 @@ export async function performDeviceAction(params: {
   await parseResponse(res);
 }
 
+export async function preApproveAccount(params: {
+  csrfToken: string;
+  email: string;
+  reason?: string;
+}): Promise<void> {
+  const res = await fetch(buildUrl('/api/admin/account/preapprove'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': params.csrfToken,
+    },
+    body: JSON.stringify({
+      email: params.email,
+      reason: params.reason,
+    }),
+  });
+  await parseResponse(res);
+}
+
 export async function performAccountAction(params: {
   csrfToken: string;
-  googleSub: string;
-  action: 'approve' | 'revoke' | 'restore';
+  googleSub?: string | null;
+  accountId?: string;
+  email?: string;
+  action: 'approve' | 'reject' | 'revoke' | 'restore';
   reason: string;
 }): Promise<void> {
   const res = await fetch(buildUrl('/api/admin/account/action'), {
@@ -143,6 +165,8 @@ export async function performAccountAction(params: {
     },
     body: JSON.stringify({
       googleSub: params.googleSub,
+      accountId: params.accountId,
+      email: params.email,
       action: params.action,
       reason: params.reason,
     }),

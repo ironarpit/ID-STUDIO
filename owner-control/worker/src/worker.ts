@@ -730,7 +730,54 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
           return applySecurityHeaders(apiJson(doBody, doRes.status), originCheck.corsOrigin);
         }
 
-        // 7. POST /api/admin/account/action — Approve, revoke, or restore a Google account
+        // 7a. POST /api/admin/account/preapprove — Pre-approve a Google email before first sign-in
+        if (method === 'POST' && path === '/api/admin/account/preapprove') {
+          const sessionHash = await getRequestSessionHash();
+          if (!sessionHash) {
+            return applySecurityHeaders(apiJson({ error: 'unauthorized' }, 401), originCheck.corsOrigin);
+          }
+          const rl = await enforceRateLimit({
+            stub,
+            bucket: `admin_write:${ipHash}`,
+            limit: 60,
+            windowSeconds: 60,
+            ipHash,
+          });
+          if (!rl.allowed) {
+            return applySecurityHeaders(
+              apiJson(
+                { error: 'rate_limit_exceeded', retryAfterSeconds: rl.retryAfterSeconds },
+                429,
+                { 'Retry-After': String(rl.retryAfterSeconds) }
+              ),
+              originCheck.corsOrigin
+            );
+          }
+
+          let body: { email?: string; reason?: string } = {};
+          try {
+            body = (await request.json()) as typeof body;
+          } catch {
+            return applySecurityHeaders(apiJson({ error: 'invalid_json' }, 400), originCheck.corsOrigin);
+          }
+
+          const csrfToken = request.headers.get('x-csrf-token') ?? '';
+          const doRes = await stub.fetch('https://do.internal/internal/admin/account/preapprove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionHash,
+              csrfToken,
+              email: body.email,
+              reason: body.reason,
+              ipHash,
+            }),
+          });
+          const doBody = await doRes.json();
+          return applySecurityHeaders(apiJson(doBody, doRes.status), originCheck.corsOrigin);
+        }
+
+        // 7b. POST /api/admin/account/action — Approve, reject, revoke, or restore a Google account
         if (method === 'POST' && path === '/api/admin/account/action') {
           const sessionHash = await getRequestSessionHash();
           if (!sessionHash) {
@@ -754,7 +801,13 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             );
           }
 
-          let body: { googleSub?: string; action?: string; reason?: string } = {};
+          let body: {
+            googleSub?: string | null;
+            accountId?: string;
+            email?: string;
+            action?: string;
+            reason?: string;
+          } = {};
           try {
             body = (await request.json()) as typeof body;
           } catch {
@@ -769,6 +822,8 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
               sessionHash,
               csrfToken,
               googleSub: body.googleSub,
+              accountId: body.accountId,
+              email: body.email,
               action: body.action,
               reason: body.reason,
               ipHash,

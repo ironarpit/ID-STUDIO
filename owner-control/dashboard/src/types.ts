@@ -1,6 +1,6 @@
 export type PlatformType = 'android' | 'windows' | 'web';
 export type DeviceStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
-export type AccountStatus = 'pending' | 'approved' | 'revoked';
+export type AccountStatus = 'pending' | 'pre_approved' | 'approved' | 'rejected' | 'revoked';
 export type AuditOutcome = 'allowed' | 'denied' | 'error';
 
 export interface OwnerPublicConfig {
@@ -52,7 +52,7 @@ export interface DeviceRecord {
 
 export interface AccountRecord {
   accountId: string;
-  googleSub: string;
+  googleSub: string | null;
   email: string;
   displayName: string;
   status: AccountStatus;
@@ -60,6 +60,8 @@ export interface AccountRecord {
   updatedAt: string;
   lastSeenAt: string | null;
   statusReason: string;
+  preApprovedAt?: string | null;
+  preApprovedByEmail?: string | null;
 }
 
 export interface AuditEventRecord {
@@ -84,7 +86,9 @@ export interface OverviewStats {
   rejectedDevices: number;
   totalAccounts: number;
   approvedAccounts: number;
+  preApprovedAccounts?: number;
   pendingAccounts: number;
+  rejectedAccounts?: number;
   revokedAccounts: number;
   byPlatform: {
     android: number;

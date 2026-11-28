@@ -66,11 +66,27 @@ export function AccountStatusLabel({ status }: { status: AccountStatus }) {
       </span>
     );
   }
+  if (status === 'pre_approved') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-indigo-700 dark:text-indigo-400">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Pre-Approved
+      </span>
+    );
+  }
   if (status === 'pending') {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-amber-700 dark:text-amber-400">
         <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         Pending
+      </span>
+    );
+  }
+  if (status === 'rejected') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600 dark:text-slate-400">
+        <XCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Rejected
       </span>
     );
   }

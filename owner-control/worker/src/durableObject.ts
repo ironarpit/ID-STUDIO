@@ -28,7 +28,17 @@ import type {
 
 const VALID_PLATFORMS = new Set<PlatformType>(['android', 'windows', 'web']);
 const INSTALLATION_ID_REGEX = /^[a-zA-Z0-9_-]{16,128}$/;
+const EMAIL_REGEX = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const MAX_AUDIT_LOGS = 500;
+
+function normalizeAndValidateEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (/[\u0000-\u001F\u007F]/.test(raw)) return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed.length > 254) return null;
+  if (!EMAIL_REGEX.test(trimmed)) return null;
+  return trimmed;
+}
 
 interface RateBucket {
   count: number;
@@ -432,7 +442,9 @@ export class OwnerControlDurableObject {
             rejectedDevices: devices.filter((d) => d.status === 'rejected').length,
             totalAccounts: accounts.length,
             approvedAccounts: accounts.filter((a) => a.status === 'approved').length,
+            preApprovedAccounts: accounts.filter((a) => a.status === 'pre_approved').length,
             pendingAccounts: accounts.filter((a) => a.status === 'pending').length,
+            rejectedAccounts: accounts.filter((a) => a.status === 'rejected').length,
             revokedAccounts: accounts.filter((a) => a.status === 'revoked').length,
             byPlatform: {
               android: devices.filter((d) => d.platform === 'android').length,
@@ -653,12 +665,11 @@ export class OwnerControlDurableObject {
           return jsonResponse({ ok: true, device: updatedDevice });
         }
 
-        if (method === 'POST' && path === '/internal/admin/account/action') {
+        if (method === 'POST' && path === '/internal/admin/account/preapprove') {
           const body = (await request.json()) as {
             sessionHash: string;
             csrfToken?: string;
-            googleSub: string;
-            action: 'approve' | 'revoke' | 'restore';
+            email?: string;
             reason?: string;
             ipHash: string;
           };
@@ -670,29 +681,188 @@ export class OwnerControlDurableObject {
             return jsonResponse({ error: 'invalid_csrf_token' }, 403);
           }
 
-          if (!body.googleSub || typeof body.googleSub !== 'string') {
-            return jsonResponse({ error: 'invalid_google_sub' }, 400);
+          const normalizedEmail = normalizeAndValidateEmail(body.email);
+          if (!normalizedEmail) {
+            return jsonResponse(
+              { error: 'invalid_email', message: 'Enter a valid Google account email address.' },
+              400
+            );
           }
 
-          const accountKey = `account:${body.googleSub}`;
-          const account = await this.state.storage.get<AccountRecord>(accountKey);
-          if (!account) {
+          const nowIso = new Date(this.nowMs()).toISOString();
+          const reason = sanitizeLabel(
+            body.reason,
+            240,
+            `Pre-approved by ${check.session.ownerEmail} (devices still require separate approval)`
+          );
+
+          // Check if a signed-in Google account with this verified email already exists
+          const existingAccounts = await this.state.storage.list<AccountRecord>({ prefix: 'account:' });
+          let matchedSignedInKey: string | null = null;
+          let matchedSignedInAccount: AccountRecord | null = null;
+          for (const [key, acct] of existingAccounts.entries()) {
+            if (!key.startsWith('account:pre:') && acct.googleSub && acct.email.toLowerCase() === normalizedEmail) {
+              matchedSignedInKey = key;
+              matchedSignedInAccount = acct;
+              break;
+            }
+          }
+
+          if (matchedSignedInKey && matchedSignedInAccount) {
+            const updated: AccountRecord = {
+              ...matchedSignedInAccount,
+              status: 'approved',
+              updatedAt: nowIso,
+              statusReason: reason,
+              preApprovedAt: matchedSignedInAccount.preApprovedAt ?? nowIso,
+              preApprovedByEmail: check.session.ownerEmail,
+            };
+            await this.state.storage.put(matchedSignedInKey, updated);
+            await this.state.storage.delete(`account:pre:${normalizedEmail}`);
+            await this.appendAudit({
+              actorType: 'owner',
+              actorSub: check.session.ownerSub,
+              actorEmail: check.session.ownerEmail,
+              action: 'account.preapprove',
+              targetType: 'account',
+              targetId: matchedSignedInAccount.googleSub ?? normalizedEmail,
+              detail: `${normalizedEmail} -> approved (existing signed-in account): ${reason}`,
+              outcome: 'allowed',
+              ipHash: body.ipHash,
+            });
+            return jsonResponse({ ok: true, account: updated });
+          }
+
+          const preKey = `account:pre:${normalizedEmail}`;
+          const existingPre = await this.state.storage.get<AccountRecord>(preKey);
+          const preAccount: AccountRecord = {
+            accountId: existingPre?.accountId ?? `acct_${generateRandomTokenHex(8)}`,
+            googleSub: null,
+            email: normalizedEmail,
+            displayName: existingPre?.displayName ?? normalizedEmail,
+            status: 'pre_approved',
+            createdAt: existingPre?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            lastSeenAt: existingPre?.lastSeenAt ?? null,
+            statusReason: reason,
+            preApprovedAt: nowIso,
+            preApprovedByEmail: check.session.ownerEmail,
+          };
+
+          await this.state.storage.put(preKey, preAccount);
+          await this.appendAudit({
+            actorType: 'owner',
+            actorSub: check.session.ownerSub,
+            actorEmail: check.session.ownerEmail,
+            action: 'account.preapprove',
+            targetType: 'account',
+            targetId: normalizedEmail,
+            detail: `${normalizedEmail} -> pre_approved: ${reason}`,
+            outcome: 'allowed',
+            ipHash: body.ipHash,
+          });
+
+          return jsonResponse({ ok: true, account: preAccount });
+        }
+
+        if (method === 'POST' && path === '/internal/admin/account/action') {
+          const body = (await request.json()) as {
+            sessionHash: string;
+            csrfToken?: string;
+            googleSub?: string | null;
+            accountId?: string;
+            email?: string;
+            action: 'approve' | 'reject' | 'revoke' | 'restore';
+            reason?: string;
+            ipHash: string;
+          };
+          const check = await this.getValidSession(body.sessionHash);
+          if (!check.valid || !check.session) {
+            return jsonResponse({ error: check.reason || 'unauthorized' }, 401);
+          }
+          if (!body.csrfToken || !timingSafeEqualStrings(check.session.csrfToken, body.csrfToken)) {
+            return jsonResponse({ error: 'invalid_csrf_token' }, 403);
+          }
+
+          let accountKey: string | null = null;
+          let account: AccountRecord | undefined;
+
+          if (typeof body.googleSub === 'string' && body.googleSub.trim()) {
+            const sub = body.googleSub.trim();
+            const key = `account:${sub}`;
+            const found = await this.state.storage.get<AccountRecord>(key);
+            if (found) {
+              accountKey = key;
+              account = found;
+            }
+          }
+
+          if (!account && typeof body.email === 'string' && body.email.trim()) {
+            const normalized = body.email.trim().toLowerCase();
+            const preKey = `account:pre:${normalized}`;
+            const preFound = await this.state.storage.get<AccountRecord>(preKey);
+            if (preFound && (!body.accountId || preFound.accountId === body.accountId)) {
+              accountKey = preKey;
+              account = preFound;
+            } else {
+              const all = await this.state.storage.list<AccountRecord>({ prefix: 'account:' });
+              for (const [k, a] of all.entries()) {
+                if (a.email.toLowerCase() === normalized && (!body.accountId || a.accountId === body.accountId)) {
+                  accountKey = k;
+                  account = a;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (!account && typeof body.accountId === 'string' && body.accountId.trim()) {
+            const targetAcctId = body.accountId.trim();
+            const all = await this.state.storage.list<AccountRecord>({ prefix: 'account:' });
+            for (const [k, a] of all.entries()) {
+              if (a.accountId === targetAcctId) {
+                accountKey = k;
+                account = a;
+                break;
+              }
+            }
+          }
+
+          if (!accountKey || !account) {
+            if (!body.googleSub && !body.email && !body.accountId) {
+              return jsonResponse({ error: 'invalid_google_sub' }, 400);
+            }
             return jsonResponse({ error: 'account_not_found' }, 404);
           }
 
           let nextStatus: AccountStatus;
           if (body.action === 'approve') {
+            if (!account.googleSub) {
+              return jsonResponse(
+                {
+                  error: 'invalid_transition',
+                  message:
+                    'Pre-approved account has not signed in with Google yet and cannot be marked Approved until Google verification completes.',
+                },
+                409
+              );
+            }
             nextStatus = 'approved';
+          } else if (body.action === 'reject') {
+            if (account.status === 'rejected') {
+              return jsonResponse({ ok: true, account });
+            }
+            nextStatus = 'rejected';
           } else if (body.action === 'revoke') {
             nextStatus = 'revoked';
           } else if (body.action === 'restore') {
-            if (account.status !== 'revoked') {
+            if (account.status !== 'revoked' && account.status !== 'rejected') {
               return jsonResponse(
                 { error: 'invalid_transition', message: `Cannot restore account in ${account.status} state.` },
                 409
               );
             }
-            nextStatus = 'approved';
+            nextStatus = account.googleSub ? 'approved' : 'pre_approved';
           } else {
             return jsonResponse({ error: 'invalid_action' }, 400);
           }
@@ -711,19 +881,37 @@ export class OwnerControlDurableObject {
           };
 
           await this.state.storage.put(accountKey, updatedAccount);
+
+          let affectedDevices = 0;
+          if ((nextStatus === 'revoked' || nextStatus === 'rejected') && account.googleSub) {
+            const deviceMap = await this.state.storage.list<DeviceRecord>({ prefix: 'device:' });
+            for (const [devKey, dev] of deviceMap.entries()) {
+              if (dev.linkedAccountSub === account.googleSub && dev.leaseExpiresAt) {
+                await this.state.storage.put(devKey, {
+                  ...dev,
+                  leaseExpiresAt: null,
+                  updatedAt: nowIso,
+                });
+                affectedDevices += 1;
+              }
+            }
+          }
+
           await this.appendAudit({
             actorType: 'owner',
             actorSub: check.session.ownerSub,
             actorEmail: check.session.ownerEmail,
             action: `account.${body.action}`,
             targetType: 'account',
-            targetId: account.googleSub,
-            detail: `${account.email} -> ${nextStatus}: ${reason}`,
+            targetId: account.googleSub ?? account.email,
+            detail: `${account.email} -> ${nextStatus}: ${reason}${
+              affectedDevices > 0 ? ` (${affectedDevices} linked device lease(s) invalidated)` : ''
+            }`,
             outcome: 'allowed',
             ipHash: body.ipHash,
           });
 
-          return jsonResponse({ ok: true, account: updatedAccount });
+          return jsonResponse({ ok: true, account: updatedAccount, affectedDevices });
         }
 
         if (method === 'POST' && path === '/internal/client/register') {
@@ -797,33 +985,90 @@ export class OwnerControlDurableObject {
             }
           }
 
-          // Track verified Google account in DO if provided (never trusting unverified client fields)
+          // Track verified Google account in DO if provided (never trusting unverified client fields).
+          // New accounts stay `pending` by default unless previously explicitly pre-approved by email.
           let accountRecord: AccountRecord | null = null;
           if (body.verifiedAccount?.sub) {
+            const normalizedEmail = body.verifiedAccount.email.trim().toLowerCase();
             const accountKey = `account:${body.verifiedAccount.sub}`;
             const existingAccount = await this.state.storage.get<AccountRecord>(accountKey);
             if (existingAccount) {
               accountRecord = {
                 ...existingAccount,
-                email: body.verifiedAccount.email,
+                email: normalizedEmail,
                 displayName: sanitizeLabel(body.verifiedAccount.name, 120, existingAccount.displayName),
                 lastSeenAt: nowIso,
                 updatedAt: nowIso,
               };
+              await this.state.storage.put(accountKey, accountRecord);
             } else {
-              accountRecord = {
-                accountId: `acct_${generateRandomTokenHex(8)}`,
-                googleSub: body.verifiedAccount.sub,
-                email: body.verifiedAccount.email,
-                displayName: sanitizeLabel(body.verifiedAccount.name, 120, body.verifiedAccount.email),
-                status: 'pending',
-                createdAt: nowIso,
-                updatedAt: nowIso,
-                lastSeenAt: nowIso,
-                statusReason: 'Awaiting owner approval',
-              };
+              const preKey = `account:pre:${normalizedEmail}`;
+              const preRecord = await this.state.storage.get<AccountRecord>(preKey);
+              if (preRecord && preRecord.status === 'pre_approved') {
+                accountRecord = {
+                  accountId: preRecord.accountId,
+                  googleSub: body.verifiedAccount.sub,
+                  email: normalizedEmail,
+                  displayName: sanitizeLabel(body.verifiedAccount.name, 120, normalizedEmail),
+                  status: 'approved',
+                  createdAt: preRecord.createdAt,
+                  updatedAt: nowIso,
+                  lastSeenAt: nowIso,
+                  statusReason: preRecord.preApprovedByEmail
+                    ? `Pre-approved by ${preRecord.preApprovedByEmail}; verified via Google sign-in`
+                    : 'Pre-approved by owner; verified via Google sign-in',
+                  preApprovedAt: preRecord.preApprovedAt ?? preRecord.createdAt,
+                  preApprovedByEmail: preRecord.preApprovedByEmail ?? null,
+                };
+                await this.state.storage.put(accountKey, accountRecord);
+                await this.state.storage.delete(preKey);
+                await this.appendAudit({
+                  actorType: 'client',
+                  actorSub: body.verifiedAccount.sub,
+                  actorEmail: normalizedEmail,
+                  action: 'account.preapproval_activated',
+                  targetType: 'account',
+                  targetId: body.verifiedAccount.sub,
+                  detail: `Verified Google sign-in matched owner pre-approval for ${normalizedEmail}; device still awaits owner approval`,
+                  outcome: 'allowed',
+                  ipHash: body.ipHash,
+                });
+              } else if (
+                preRecord &&
+                (preRecord.status === 'revoked' || preRecord.status === 'rejected')
+              ) {
+                accountRecord = {
+                  accountId: preRecord.accountId,
+                  googleSub: body.verifiedAccount.sub,
+                  email: normalizedEmail,
+                  displayName: sanitizeLabel(body.verifiedAccount.name, 120, normalizedEmail),
+                  status: preRecord.status,
+                  createdAt: preRecord.createdAt,
+                  updatedAt: nowIso,
+                  lastSeenAt: nowIso,
+                  statusReason: preRecord.statusReason,
+                  preApprovedAt: preRecord.preApprovedAt ?? null,
+                  preApprovedByEmail: preRecord.preApprovedByEmail ?? null,
+                };
+                await this.state.storage.put(accountKey, accountRecord);
+                await this.state.storage.delete(preKey);
+              } else {
+                accountRecord = {
+                  accountId: `acct_${generateRandomTokenHex(8)}`,
+                  googleSub: body.verifiedAccount.sub,
+                  email: normalizedEmail,
+                  displayName: sanitizeLabel(body.verifiedAccount.name, 120, normalizedEmail),
+                  status: 'pending',
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                  lastSeenAt: nowIso,
+                  statusReason: 'Awaiting owner approval',
+                  preApprovedAt: null,
+                  preApprovedByEmail: null,
+                };
+                await this.state.storage.put(accountKey, accountRecord);
+              }
             }
-            await this.state.storage.put(accountKey, accountRecord);
           }
 
           const deviceLabel = sanitizeLabel(
@@ -1098,7 +1343,7 @@ export class OwnerControlDurableObject {
             );
           }
 
-          if (!account || account.status !== 'approved') {
+          if (!account || account.status !== 'approved' || !account.googleSub) {
             const acctCode = account ? `account_${account.status}` : 'account_required';
             await this.state.storage.put(deviceKey, {
               ...device,
@@ -1128,6 +1373,7 @@ export class OwnerControlDurableObject {
             );
           }
 
+          const approvedSub = account.googleSub;
           const leaseTtlSec = parsePositiveInt(this.env.LEASE_TTL_SECONDS, 86400);
           const offlineGraceMaxSec = parsePositiveInt(this.env.OFFLINE_GRACE_MAX_SECONDS, 259200);
           const leaseExpiresAtMs = now + leaseTtlSec * 1000;
@@ -1136,7 +1382,7 @@ export class OwnerControlDurableObject {
             version: 1,
             installationId: device.installationId,
             platform: device.platform,
-            accountSub: account.googleSub,
+            accountSub: approvedSub,
             issuedAt: now,
             expiresAt: leaseExpiresAtMs,
             offlineGraceMaxSeconds: offlineGraceMaxSec,
@@ -1160,20 +1406,20 @@ export class OwnerControlDurableObject {
 
           await this.state.storage.put(deviceKey, {
             ...device,
-            linkedAccountSub: account.googleSub,
+            linkedAccountSub: approvedSub,
             accountEmail: account.email,
             lastSeenAt: nowIso,
             lastChallengeAt: nowIso,
             leaseExpiresAt: new Date(leaseExpiresAtMs).toISOString(),
             updatedAt: nowIso,
           });
-          await this.state.storage.put(`account:${account.googleSub}`, {
+          await this.state.storage.put(`account:${approvedSub}`, {
             ...account,
             lastSeenAt: nowIso,
           });
           await this.appendAudit({
             actorType: 'client',
-            actorSub: account.googleSub,
+            actorSub: approvedSub,
             actorEmail: account.email,
             action: 'client.authorize.issued_lease',
             targetType: 'device',

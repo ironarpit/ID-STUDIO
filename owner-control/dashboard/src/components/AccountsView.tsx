@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { FormEvent, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Search, UserPlus } from 'lucide-react';
 import type { AccountRecord, AccountStatus, DeviceRecord } from '../types';
 import {
   AccountStatusLabel,
@@ -8,26 +8,34 @@ import {
   PlatformLabel,
 } from './StatusIndicator';
 
-type AccountActionType = 'approve' | 'revoke' | 'restore';
+type AccountActionType = 'approve' | 'reject' | 'revoke' | 'restore';
 
 export function AccountsView({
   accounts,
   devices,
   busy,
   onAction,
+  onPreApprove,
 }: {
   accounts: AccountRecord[];
   devices: DeviceRecord[];
   busy: boolean;
   onAction: (params: {
-    googleSub: string;
+    googleSub?: string | null;
+    accountId?: string;
+    email?: string;
     action: AccountActionType;
     reason: string;
   }) => Promise<void>;
+  onPreApprove: (params: { email: string; reason?: string }) => Promise<void>;
 }) {
   const [statusFilter, setStatusFilter] = useState<'all' | AccountStatus>('all');
   const [search, setSearch] = useState('');
-  const [expandedSub, setExpandedSub] = useState<string | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [preApproveOpen, setPreApproveOpen] = useState(false);
+  const [preApproveEmail, setPreApproveEmail] = useState('');
+  const [preApproveReason, setPreApproveReason] = useState('');
+  const [preApproveError, setPreApproveError] = useState<string | null>(null);
   const [pendingModal, setPendingModal] = useState<{
     account: AccountRecord;
     action: AccountActionType;
@@ -53,7 +61,7 @@ export function AccountsView({
       return (
         a.email.toLowerCase().includes(q) ||
         a.displayName.toLowerCase().includes(q) ||
-        a.googleSub.toLowerCase().includes(q)
+        (a.googleSub ?? '').toLowerCase().includes(q)
       );
     });
   }, [accounts, statusFilter, search]);
@@ -61,8 +69,11 @@ export function AccountsView({
   const openConfirm = (account: AccountRecord, action: AccountActionType) => {
     const defaults: Record<AccountActionType, string> = {
       approve: 'Approved Google account for ID STUDIO authorization',
-      revoke: 'Revoked Google account authorization',
-      restore: 'Restored Google account authorization',
+      reject: 'Rejected Google account authorization request',
+      revoke: 'Revoked Google account authorization across linked devices',
+      restore: account.googleSub
+        ? 'Restored Google account authorization'
+        : 'Restored Google account pre-approval',
     };
     setReasonInput(defaults[action]);
     setPendingModal({ account, action });
@@ -72,40 +83,155 @@ export function AccountsView({
     if (!pendingModal) return;
     await onAction({
       googleSub: pendingModal.account.googleSub,
+      accountId: pendingModal.account.accountId,
+      email: pendingModal.account.email,
       action: pendingModal.action,
       reason: reasonInput.trim() || `Account ${pendingModal.action} by owner`,
     });
     setPendingModal(null);
   };
 
+  const handlePreApproveSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = preApproveEmail.trim().toLowerCase();
+    if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      setPreApproveError('Enter a valid Google email address.');
+      return;
+    }
+    setPreApproveError(null);
+    try {
+      await onPreApprove({
+        email: cleaned,
+        reason: preApproveReason.trim() || undefined,
+      });
+      setPreApproveEmail('');
+      setPreApproveReason('');
+      setPreApproveOpen(false);
+    } catch (err) {
+      setPreApproveError(
+        err instanceof Error ? err.message : 'Unable to pre-approve Google email.'
+      );
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <select
-          aria-label="Filter by account status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | AccountStatus)}
-          className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200"
-        >
-          <option value="all">All Account Statuses</option>
-          <option value="pending">Pending Approval</option>
-          <option value="approved">Approved</option>
-          <option value="revoked">Revoked</option>
-        </select>
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Filter by account status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | AccountStatus)}
+              className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200"
+            >
+              <option value="all">All Account Statuses</option>
+              <option value="pending">Pending Approval</option>
+              <option value="pre_approved">Pre-Approved</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="revoked">Revoked</option>
+            </select>
 
-        <div className="relative">
-          <Search
-            className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search email, name, or Google sub…"
-            className="w-full sm:w-72 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
-          />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setPreApproveError(null);
+                setPreApproveOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              Pre-Approve User
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search email, name, or Google sub…"
+              className="w-full sm:w-72 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
+            />
+          </div>
         </div>
+
+        {preApproveOpen && (
+          <form
+            onSubmit={(e) => void handlePreApproveSubmit(e)}
+            className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Pre-authorize a Google email address before the user first signs in.{' '}
+              <strong className="text-slate-900 dark:text-white">
+                Every new Android or Windows device still requires separate device approval
+              </strong>{' '}
+              before ID STUDIO unlocks.
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="preapprove-email"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Google Email Address
+                </label>
+                <input
+                  id="preapprove-email"
+                  type="email"
+                  required
+                  value={preApproveEmail}
+                  onChange={(e) => setPreApproveEmail(e.target.value)}
+                  placeholder="user@company.com"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="preapprove-reason"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Audit Note (Optional)
+                </label>
+                <input
+                  id="preapprove-reason"
+                  type="text"
+                  maxLength={240}
+                  value={preApproveReason}
+                  onChange={(e) => setPreApproveReason(e.target.value)}
+                  placeholder="e.g., Floor manager onboarding"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400"
+                />
+              </div>
+            </div>
+            {preApproveError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">{preApproveError}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPreApproveOpen(false)}
+                className="px-3 py-1.5 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-3 py-1.5 rounded-md text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {busy ? 'Saving…' : 'Confirm Pre-Approval'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
@@ -116,10 +242,11 @@ export function AccountsView({
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {filtered.map((account) => {
-              const linked = devicesBySub.get(account.googleSub) ?? [];
-              const expanded = expandedSub === account.googleSub;
+              const rowKey = account.googleSub ?? `pre:${account.email}`;
+              const linked = account.googleSub ? devicesBySub.get(account.googleSub) ?? [] : [];
+              const expanded = expandedKey === rowKey;
               return (
-                <div key={account.googleSub} className="p-4">
+                <div key={account.accountId || rowKey} className="p-4">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2.5 flex-wrap">
@@ -131,13 +258,13 @@ export function AccountsView({
                       <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                         <span>{account.displayName}</span>
                         <span>·</span>
-                        <span className="font-mono text-[11px]">sub: {account.googleSub}</span>
+                        <span className="font-mono text-[11px]">
+                          {account.googleSub ? `sub: ${account.googleSub}` : 'Awaiting first Google sign-in'}
+                        </span>
                         <span>·</span>
                         <button
                           type="button"
-                          onClick={() =>
-                            setExpandedSub(expanded ? null : account.googleSub)
-                          }
+                          onClick={() => setExpandedKey(expanded ? null : rowKey)}
                           className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
                         >
                           {expanded ? (
@@ -156,8 +283,9 @@ export function AccountsView({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {account.status === 'pending' && (
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {(account.status === 'pending' ||
+                        (account.status === 'rejected' && Boolean(account.googleSub))) && (
                         <button
                           type="button"
                           disabled={busy}
@@ -165,6 +293,18 @@ export function AccountsView({
                           className="px-3 py-1.5 rounded-md text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
                         >
                           Approve Account
+                        </button>
+                      )}
+                      {(account.status === 'pending' ||
+                        account.status === 'pre_approved' ||
+                        account.status === 'approved') && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openConfirm(account, 'reject')}
+                          className="px-3 py-1.5 rounded-md text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          Reject
                         </button>
                       )}
                       {account.status !== 'revoked' && (
@@ -177,14 +317,15 @@ export function AccountsView({
                           Revoke
                         </button>
                       )}
-                      {account.status === 'revoked' && (
+                      {(account.status === 'revoked' ||
+                        (account.status === 'rejected' && !account.googleSub)) && (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => openConfirm(account, 'restore')}
                           className="px-3 py-1.5 rounded-md text-xs font-medium border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 disabled:opacity-50"
                         >
-                          Restore Account
+                          {account.googleSub ? 'Restore Account' : 'Restore Pre-Approval'}
                         </button>
                       )}
                     </div>
@@ -194,7 +335,9 @@ export function AccountsView({
                     <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                       {linked.length === 0 ? (
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                          No installations currently linked to this Google subject.
+                          {account.googleSub
+                            ? 'No installations currently linked to this Google subject.'
+                            : 'This pre-approved account has not signed in from any device yet.'}
                         </p>
                       ) : (
                         linked.map((dev) => (
@@ -236,8 +379,8 @@ export function AccountsView({
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Account: <strong className="text-slate-900 dark:text-white">{pendingModal.account.email}</strong>.
-              Revoking an account immediately prevents new lease authorizations on all linked
-              installations without erasing local app databases.
+              Revoking or rejecting an account immediately blocks new lease authorizations across all
+              linked installations without erasing local app databases.
             </p>
             <div>
               <label
@@ -269,7 +412,7 @@ export function AccountsView({
                 disabled={busy}
                 onClick={() => void handleSubmit()}
                 className={`px-3.5 py-2 rounded-md text-xs font-medium text-white disabled:opacity-50 ${
-                  pendingModal.action === 'revoke'
+                  pendingModal.action === 'revoke' || pendingModal.action === 'reject'
                     ? 'bg-rose-600 hover:bg-rose-700'
                     : 'bg-indigo-600 hover:bg-indigo-700'
                 }`}

@@ -19,6 +19,7 @@ import {
   fetchOwnerConfig,
   performAccountAction,
   performDeviceAction,
+  preApproveAccount,
   signInWithGoogleCredential,
   signOutOwner,
   updateGlobalControl,
@@ -179,8 +180,10 @@ export default function App() {
   };
 
   const handleAccountAction = async (params: {
-    googleSub: string;
-    action: 'approve' | 'revoke' | 'restore';
+    googleSub?: string | null;
+    accountId?: string;
+    email?: string;
+    action: 'approve' | 'reject' | 'revoke' | 'restore';
     reason: string;
   }) => {
     if (!overview) return;
@@ -195,6 +198,29 @@ export default function App() {
       showToast('success', `Google account ${params.action} succeeded.`);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Account update failed.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handlePreApproveUser = async (params: { email: string; reason?: string }) => {
+    if (!overview) return;
+    setActionBusy(true);
+    try {
+      await preApproveAccount({
+        csrfToken: overview.session.csrfToken,
+        email: params.email,
+        reason: params.reason,
+      });
+      const updated = await fetchAdminOverview();
+      setOverview(updated);
+      showToast(
+        'success',
+        `Pre-approved ${params.email.trim().toLowerCase()}. New devices will still require separate device approval.`
+      );
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'User pre-approval failed.');
+      throw err;
     } finally {
       setActionBusy(false);
     }
@@ -441,6 +467,7 @@ export default function App() {
               devices={overview.devices}
               busy={actionBusy}
               onAction={handleAccountAction}
+              onPreApprove={handlePreApproveUser}
             />
           )}
           {activeTab === 'global' && (

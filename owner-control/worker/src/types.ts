@@ -2,7 +2,7 @@ import type { AssetFetcher, DurableObjectNamespace } from './env';
 
 export type PlatformType = 'android' | 'windows' | 'web';
 export type DeviceStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
-export type AccountStatus = 'pending' | 'approved' | 'revoked';
+export type AccountStatus = 'pending' | 'pre_approved' | 'approved' | 'rejected' | 'revoked';
 
 export interface GlobalControlState {
   appEnabled: boolean;
@@ -14,7 +14,7 @@ export interface GlobalControlState {
 
 export interface AccountRecord {
   accountId: string;
-  googleSub: string;
+  googleSub: string | null;
   email: string;
   displayName: string;
   status: AccountStatus;
@@ -22,6 +22,8 @@ export interface AccountRecord {
   updatedAt: string;
   lastSeenAt: string | null;
   statusReason: string;
+  preApprovedAt?: string | null;
+  preApprovedByEmail?: string | null;
 }
 
 export interface DeviceRecord {

@@ -151,7 +151,9 @@ export function OverviewView({
             {stats.totalAccounts}
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {stats.approvedAccounts} approved · {stats.pendingAccounts} pending · {stats.revokedAccounts} revoked
+            {stats.approvedAccounts} approved · {stats.preApprovedAccounts ?? 0} pre-approved ·{' '}
+            {stats.pendingAccounts} pending · {stats.rejectedAccounts ?? 0} rejected ·{' '}
+            {stats.revokedAccounts} revoked
           </p>
         </button>
       </section>

@@ -62,6 +62,8 @@ const AUTHORITATIVE_DENIAL_CODES = new Set([
   'device_rejected',
   'device_pending',
   'account_pending',
+  'account_pre_approved',
+  'account_rejected',
   'account_revoked',
   'account_required',
   'account_mismatch',
@@ -228,7 +230,9 @@ export class CentralControlClient {
 
   private mapDenialCodeToScreen(code?: string | null): CentralControlScreen {
     if (code === 'device_blocked') return 'device_blocked';
-    if (code === 'device_pending' || code === 'account_pending') return 'pending_approval';
+    if (code === 'device_pending' || code === 'account_pending' || code === 'account_pre_approved') {
+      return 'pending_approval';
+    }
     return 'access_denied';
   }
 
@@ -531,11 +535,15 @@ export class CentralControlClient {
         ? 'This device is awaiting approval from the ID STUDIO owner.'
         : serverCode === 'account_pending'
           ? 'Your Google account is awaiting approval from the ID STUDIO owner.'
-          : serverCode === 'device_blocked'
-            ? 'This device has been blocked by the ID STUDIO owner.'
-            : serverCode === 'global_disabled'
-              ? 'ID STUDIO access has been disabled globally by the owner.'
-              : 'Authorization denied.');
+          : serverCode === 'account_rejected'
+            ? 'Your Google account request was rejected by the ID STUDIO owner.'
+            : serverCode === 'account_revoked'
+              ? 'Your Google account authorization was revoked by the ID STUDIO owner.'
+              : serverCode === 'device_blocked'
+                ? 'This device has been blocked by the ID STUDIO owner.'
+                : serverCode === 'global_disabled'
+                  ? 'ID STUDIO access has been disabled globally by the owner.'
+                  : 'Authorization denied.');
 
     const isAuthoritativePolicyDenial =
       authRes.status === 403 || AUTHORITATIVE_DENIAL_CODES.has(serverCode);
@@ -549,7 +557,10 @@ export class CentralControlClient {
       });
 
       const existingSnap = await this.loadLeaseSnapshot();
-      const isPending = serverCode === 'device_pending' || serverCode === 'account_pending';
+      const isPending =
+        serverCode === 'device_pending' ||
+        serverCode === 'account_pending' ||
+        serverCode === 'account_pre_approved';
       if (existingSnap) {
         await this.saveLeaseSnapshot({
           ...existingSnap,
