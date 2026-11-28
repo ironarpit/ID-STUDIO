@@ -248,6 +248,27 @@ export function createPkceChallengePair(): {
   return { codeVerifier, codeChallenge, state, nonce };
 }
 
+export function sanitizeDesktopClientId(raw: string): string {
+  let cleaned = typeof raw === 'string' ? raw.trim() : '';
+  while (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  const upper = cleaned.toUpperCase();
+  if (!cleaned || upper.startsWith('REPLACE_WITH_') || upper.includes('PLACEHOLDER')) {
+    return '';
+  }
+  return cleaned;
+}
+
+export function isLikelyGoogleDesktopClientId(clientId: string): boolean {
+  const cleaned = sanitizeDesktopClientId(clientId);
+  return /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(cleaned);
+}
+
 export function buildDesktopGoogleAuthUrl(params: {
   clientId: string;
   redirectUri: string;
@@ -255,8 +276,14 @@ export function buildDesktopGoogleAuthUrl(params: {
   state: string;
   nonce: string;
 }): string {
+  const cleanClientId = sanitizeDesktopClientId(params.clientId);
+  if (!isLikelyGoogleDesktopClientId(cleanClientId)) {
+    throw new Error(
+      'Windows Desktop Google OAuth Client ID is missing or malformed. Configure a Desktop app OAuth Client ID ending in .apps.googleusercontent.com.'
+    );
+  }
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  authUrl.searchParams.set('client_id', params.clientId);
+  authUrl.searchParams.set('client_id', cleanClientId);
   authUrl.searchParams.set('redirect_uri', params.redirectUri);
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('scope', 'openid email profile');
@@ -290,6 +317,16 @@ const STATIC_OAUTH_ERROR_HTML = `<!doctype html>
 </body>
 </html>`;
 
+function closeServerCleanly(server: http.Server): void {
+  try {
+    server.close();
+    const withAll = server as http.Server & { closeAllConnections?: () => void };
+    withAll.closeAllConnections?.();
+  } catch {
+    // Ignore close errors if already closed
+  }
+}
+
 export async function runDesktopPkceOAuthFlow(params: {
   clientId: string;
   workerBaseUrl: string;
@@ -303,12 +340,17 @@ export async function runDesktopPkceOAuthFlow(params: {
     clientId: string;
   }) => Promise<WindowsGoogleAuthResult>;
 }): Promise<WindowsGoogleAuthResult> {
-  const clientId = params.clientId.trim();
+  const clientId = sanitizeDesktopClientId(params.clientId);
   if (!clientId) {
     throw new Error('Desktop Google OAuth Client ID is not configured.');
   }
+  if (!isLikelyGoogleDesktopClientId(clientId)) {
+    throw new Error(
+      'Windows Desktop Google OAuth Client ID is malformed; expected a Google Desktop Client ID ending in .apps.googleusercontent.com.'
+    );
+  }
 
-  const workerBase = params.workerBaseUrl.trim().replace(/\/+$/, '');
+  const workerBase = sanitizeDesktopClientId(params.workerBaseUrl).replace(/\/+$/, '');
   if (!workerBase && !params.exchangeFn) {
     throw new Error('Central Control backend URL is not configured for OAuth code exchange.');
   }
@@ -338,18 +380,19 @@ export async function runDesktopPkceOAuthFlow(params: {
 
       const server = http.createServer((req, res) => {
         if (!req.url) {
-          res.writeHead(400);
+          res.writeHead(400, { Connection: 'close' });
           res.end('Bad Request');
           return;
         }
         const parsed = new URL(req.url, `http://127.0.0.1:${localPort}`);
         if (parsed.pathname !== '/oauth2callback') {
-          res.writeHead(404);
+          res.writeHead(404, { Connection: 'close' });
           res.end('Not Found');
           return;
         }
 
         const errorParam = parsed.searchParams.get('error');
+        const errorDesc = parsed.searchParams.get('error_description');
         const stateParam = parsed.searchParams.get('state') ?? '';
         const codeParam = parsed.searchParams.get('code') ?? '';
 
@@ -361,9 +404,12 @@ export async function runDesktopPkceOAuthFlow(params: {
             'Content-Type': 'text/html; charset=utf-8',
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'no-store',
+            Connection: 'close',
           });
-          res.end(ok ? STATIC_OAUTH_SUCCESS_HTML : STATIC_OAUTH_ERROR_HTML);
-          server.close();
+          res.end(ok ? STATIC_OAUTH_SUCCESS_HTML : STATIC_OAUTH_ERROR_HTML, () => {
+            closeServerCleanly(server);
+          });
+          setTimeout(() => closeServerCleanly(server), 150);
           params.focusAppWindow?.();
           if (ok) {
             resolve({
@@ -376,7 +422,8 @@ export async function runDesktopPkceOAuthFlow(params: {
         };
 
         if (errorParam) {
-          finish(false, new Error(`Google OAuth error: ${errorParam}`));
+          const detail = errorDesc ? `${errorParam} (${errorDesc})` : errorParam;
+          finish(false, new Error(`Google OAuth error: ${detail}`));
           return;
         }
         if (!timingSafeEquals(stateParam, pkce.state)) {
@@ -394,6 +441,7 @@ export async function runDesktopPkceOAuthFlow(params: {
         if (!settled) {
           settled = true;
           if (timer) clearTimeout(timer);
+          closeServerCleanly(server);
           reject(err);
         }
       });
@@ -402,7 +450,7 @@ export async function runDesktopPkceOAuthFlow(params: {
         const addr = server.address();
         if (!addr || typeof addr === 'string') {
           settled = true;
-          server.close();
+          closeServerCleanly(server);
           reject(new Error('Failed to bind local OAuth loopback listener.'));
           return;
         }
@@ -419,7 +467,7 @@ export async function runDesktopPkceOAuthFlow(params: {
         timer = setTimeout(() => {
           if (!settled) {
             settled = true;
-            server.close();
+            closeServerCleanly(server);
             reject(new Error('Google Sign-In timed out waiting for browser authorization.'));
           }
         }, timeoutMs);
@@ -428,7 +476,7 @@ export async function runDesktopPkceOAuthFlow(params: {
           if (!settled) {
             settled = true;
             if (timer) clearTimeout(timer);
-            server.close();
+            closeServerCleanly(server);
             reject(openErr);
           }
         });
@@ -445,24 +493,55 @@ export async function runDesktopPkceOAuthFlow(params: {
     });
   }
 
-  const exchangeRes = await fetch(`${workerBase}/api/client/oauth/exchange`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      code,
-      codeVerifier: pkce.codeVerifier,
-      redirectUri,
-      clientId,
-    }),
-  });
-  const data = (await exchangeRes.json().catch(() => ({}))) as {
+  let exchangeRes: Response;
+  try {
+    exchangeRes = await fetch(`${workerBase}/api/client/oauth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        codeVerifier: pkce.codeVerifier,
+        redirectUri,
+        clientId,
+      }),
+    });
+  } catch (networkErr) {
+    throw new Error(
+      `Failed to contact Cloudflare Worker (${workerBase}) to complete Windows Google OAuth exchange: ${networkErr instanceof Error ? networkErr.message : 'network error'}`
+    );
+  }
+
+  const rawText = await exchangeRes.text().catch(() => '');
+  let data: {
     idToken?: string;
     account?: { email?: string; name?: string; picture?: string | null };
     error?: string;
     message?: string;
-  };
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
+
   if (!exchangeRes.ok || !data.idToken) {
-    throw new Error(data.message || data.error || 'OAuth code exchange failed.');
+    if (data.error === 'desktop_oauth_not_configured') {
+      throw new Error(
+        data.message ||
+          'Cloudflare Worker GOOGLE_DESKTOP_CLIENT_ID is not configured. Configure the Google Desktop OAuth Client ID and Client Secret on the Cloudflare Worker.'
+      );
+    }
+    if (data.error === 'invalid_desktop_client_id') {
+      throw new Error(
+        data.message ||
+          'Windows Desktop OAuth Client ID does not match Cloudflare Worker GOOGLE_DESKTOP_CLIENT_ID.'
+      );
+    }
+    throw new Error(
+      data.message ||
+        data.error ||
+        `OAuth code exchange failed (HTTP ${exchangeRes.status}).`
+    );
   }
 
   return {

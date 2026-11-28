@@ -26,6 +26,34 @@ export interface CentralControlEnvLike {
 const DEFAULT_OFFLINE_GRACE_HOURS = 72;
 const DEFAULT_REFRESH_HOURS = 24;
 
+function isPlaceholderValue(raw: string): boolean {
+  const upper = raw.toUpperCase();
+  return (
+    upper.startsWith('REPLACE_WITH_') ||
+    upper.includes('PLACEHOLDER') ||
+    upper.includes('YOUR_CLIENT_ID')
+  );
+}
+
+export function sanitizeOAuthClientId(raw: string | undefined): string {
+  if (typeof raw !== 'string') return '';
+  let cleaned = raw.trim();
+  while (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned || isPlaceholderValue(cleaned)) return '';
+  return cleaned;
+}
+
+export function isLikelyGoogleOAuthClientId(clientId: string): boolean {
+  const cleaned = sanitizeOAuthClientId(clientId);
+  return /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(cleaned);
+}
+
 function parsePublicKeyJwk(raw: string | undefined): JsonWebKey | null {
   if (!raw || !raw.trim()) return null;
   try {
@@ -80,7 +108,7 @@ export function getCentralControlConfig(options?: {
 
   const rawWorkerBase =
     typeof env.VITE_OWNER_CONTROL_URL === 'string'
-      ? env.VITE_OWNER_CONTROL_URL.trim().replace(/\/+$/, '')
+      ? sanitizeOAuthClientId(env.VITE_OWNER_CONTROL_URL).replace(/\/+$/, '')
       : '';
   const workerBaseUrl = (() => {
     if (!rawWorkerBase) return '';
@@ -101,8 +129,8 @@ export function getCentralControlConfig(options?: {
     enforcementActive: enabledByReleaseFlag && isCentralControlTargetPlatform(targetPlatform),
     workerBaseUrl,
     pinnedLeasePublicKeyJwk: parsePublicKeyJwk(env.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY),
-    androidServerClientId: (env.VITE_GOOGLE_ANDROID_WEB_CLIENT_ID ?? '').trim(),
-    windowsDesktopClientId: (env.VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID ?? '').trim(),
+    androidServerClientId: sanitizeOAuthClientId(env.VITE_GOOGLE_ANDROID_WEB_CLIENT_ID),
+    windowsDesktopClientId: sanitizeOAuthClientId(env.VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID),
     offlineGraceMaxMs: graceHours * 60 * 60 * 1000,
     refreshIntervalMs: DEFAULT_REFRESH_HOURS * 60 * 60 * 1000,
   };

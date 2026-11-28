@@ -1,5 +1,6 @@
 package com.ironarpit.idstudio;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -10,14 +11,17 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.credentials.Credential;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
 import androidx.credentials.CustomCredential;
 import androidx.credentials.GetCredentialRequest;
 import androidx.credentials.GetCredentialResponse;
-import androidx.credentials.exceptions.GetCredentialException;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException;
+import androidx.credentials.exceptions.GetCredentialUnsupportedException;
 import androidx.credentials.exceptions.NoCredentialException;
 
 import com.getcapacitor.JSObject;
@@ -26,8 +30,10 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
@@ -40,8 +46,10 @@ import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -323,81 +331,215 @@ public class IDStudioCentralControlPlugin extends Plugin {
         });
     }
 
+    private static String sanitizeClientId(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim();
+        while (cleaned.length() >= 2 && ((cleaned.startsWith("\"") && cleaned.endsWith("\"")) || (cleaned.startsWith("'") && cleaned.endsWith("'")))) {
+            cleaned = cleaned.substring(1, cleaned.length() - 1).trim();
+        }
+        return cleaned;
+    }
+
+    private String checkGooglePlayServicesError(Context context) {
+        try {
+            Class<?> apiAvailClass = Class.forName("com.google.android.gms.common.GoogleApiAvailability");
+            Method getInstance = apiAvailClass.getMethod("getInstance");
+            Object instance = getInstance.invoke(null);
+            Method isAvailable = apiAvailClass.getMethod("isGooglePlayServicesAvailable", Context.class);
+            Object codeObj = isAvailable.invoke(instance, context);
+            int code = (codeObj instanceof Integer) ? (Integer) codeObj : 0;
+            if (code != 0) {
+                Method getErrStr = apiAvailClass.getMethod("getErrorString", int.class);
+                Object errStr = getErrStr.invoke(instance, code);
+                return "Google Play Services is unavailable or outdated on this device (" + errStr + ", code " + code + ").";
+            }
+        } catch (Throwable ignored) {
+            // If GoogleApiAvailability class isn't directly resolvable, CredentialManager itself validates providers
+        }
+        return null;
+    }
+
     @PluginMethod
     public void signInWithGoogle(PluginCall call) {
-        String serverClientId = call.getString("serverClientId");
-        if (serverClientId == null || serverClientId.trim().isEmpty()) {
-            call.reject("Google OAuth serverClientId is required for Android Credential Manager sign-in.");
+        String serverClientId = sanitizeClientId(call.getString("serverClientId"));
+        if (serverClientId.isEmpty() || !serverClientId.endsWith(".apps.googleusercontent.com")) {
+            call.reject("Android Google OAuth Web Client ID is missing or malformed in this build.", "INVALID_CLIENT_ID");
             return;
         }
-        boolean filterAuthorized = Boolean.TRUE.equals(call.getBoolean("filterByAuthorizedAccounts", false));
-        runGoogleCredentialRequest(call, serverClientId.trim(), filterAuthorized, !filterAuthorized);
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            call.reject("Android Activity is unavailable for Google Sign-In.", "ACTIVITY_UNAVAILABLE");
+            return;
+        }
+        String gmsError = checkGooglePlayServicesError(activity);
+        if (gmsError != null) {
+            call.reject(gmsError, "PLAY_SERVICES_UNAVAILABLE");
+            return;
+        }
+        AtomicBoolean settled = new AtomicBoolean(false);
+        activity.runOnUiThread(() -> runGoogleCredentialRequest(call, activity, serverClientId, true, false, settled));
+    }
+
+    private void settleReject(PluginCall call, AtomicBoolean settled, String message, String code, Throwable err) {
+        if (!settled.compareAndSet(false, true)) {
+            return;
+        }
+        if (err instanceof Exception) {
+            call.reject(message, code, (Exception) err);
+        } else {
+            call.reject(message, code);
+        }
     }
 
     private void runGoogleCredentialRequest(
             PluginCall call,
+            Activity activity,
             String serverClientId,
-            boolean filterAuthorized,
-            boolean alreadyRetriedAllAccounts
+            boolean useSignInButtonOption,
+            boolean usedFallbackOneTap,
+            AtomicBoolean settled
     ) {
-        if (getActivity() == null) {
-            call.reject("Android Activity unavailable for Google Sign-In.");
+        if (settled.get()) {
             return;
         }
-        CredentialManager credentialManager = CredentialManager.create(getActivity());
-        GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(filterAuthorized)
-                .setServerClientId(serverClientId)
-                .setAutoSelectEnabled(false)
-                .build();
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            settleReject(call, settled, "Android Activity closed before Google Sign-In completed.", "ACTIVITY_UNAVAILABLE", null);
+            return;
+        }
 
-        GetCredentialRequest request = new GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
-                .build();
+        try {
+            CredentialManager credentialManager = CredentialManager.create(activity);
+            GetCredentialRequest.Builder reqBuilder = new GetCredentialRequest.Builder();
 
-        credentialManager.getCredentialAsync(
-                getActivity(),
-                request,
-                null,
-                executor,
-                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-                    @Override
-                    public void onResult(@NonNull GetCredentialResponse response) {
-                        Credential credential = response.getCredential();
-                        if (credential instanceof CustomCredential
-                                && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
-                            try {
-                                GoogleIdTokenCredential googleCred =
-                                        GoogleIdTokenCredential.createFrom(credential.getData());
-                                JSObject res = new JSObject();
-                                res.put("idToken", googleCred.getIdToken());
-                                res.put("email", googleCred.getId());
-                                res.put("displayName", googleCred.getDisplayName());
-                                if (googleCred.getProfilePictureUri() != null) {
-                                    res.put("picture", googleCred.getProfilePictureUri().toString());
+            if (useSignInButtonOption) {
+                GetSignInWithGoogleOption signInOption = new GetSignInWithGoogleOption.Builder(serverClientId)
+                        .build();
+                reqBuilder.addCredentialOption(signInOption);
+            } else {
+                GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(serverClientId)
+                        .setAutoSelectEnabled(false)
+                        .build();
+                reqBuilder.addCredentialOption(googleIdOption);
+            }
+
+            Executor mainExecutor = ContextCompat.getMainExecutor(activity);
+            credentialManager.getCredentialAsync(
+                    activity,
+                    reqBuilder.build(),
+                    null,
+                    mainExecutor,
+                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                        @Override
+                        public void onResult(@NonNull GetCredentialResponse response) {
+                            Credential credential = response.getCredential();
+                            if (credential instanceof CustomCredential
+                                    && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+                                try {
+                                    GoogleIdTokenCredential googleCred =
+                                            GoogleIdTokenCredential.createFrom(credential.getData());
+                                    String idToken = googleCred.getIdToken();
+                                    if (idToken == null || idToken.trim().isEmpty()) {
+                                        settleReject(call, settled, "Google Sign-In returned an empty ID token.", "EMPTY_ID_TOKEN", null);
+                                        return;
+                                    }
+                                    String email = googleCred.getId() != null ? googleCred.getId() : "";
+                                    String displayName = googleCred.getDisplayName() != null && !googleCred.getDisplayName().trim().isEmpty()
+                                            ? googleCred.getDisplayName().trim()
+                                            : email;
+                                    JSObject res = new JSObject();
+                                    res.put("idToken", idToken);
+                                    res.put("email", email);
+                                    res.put("displayName", displayName);
+                                    if (googleCred.getProfilePictureUri() != null) {
+                                        res.put("picture", googleCred.getProfilePictureUri().toString());
+                                    }
+                                    if (settled.compareAndSet(false, true)) {
+                                        call.resolve(res);
+                                    }
+                                } catch (Exception parseEx) {
+                                    settleReject(
+                                            call,
+                                            settled,
+                                            "Invalid Google ID token credential: " + parseEx.getMessage(),
+                                            "TOKEN_PARSE_ERROR",
+                                            parseEx
+                                    );
                                 }
-                                call.resolve(res);
-                            } catch (Exception parseEx) {
-                                call.reject("Invalid Google ID token credential: " + parseEx.getMessage(), parseEx);
+                            } else {
+                                settleReject(
+                                        call,
+                                        settled,
+                                        "Unexpected credential type returned by Android Credential Manager: " + credential.getType(),
+                                        "UNEXPECTED_CREDENTIAL",
+                                        null
+                                );
                             }
-                        } else {
-                            call.reject("Unexpected credential type returned by Android Credential Manager.");
                         }
-                    }
 
-                    @Override
-                    public void onError(@NonNull GetCredentialException err) {
-                        if (err instanceof NoCredentialException && filterAuthorized && !alreadyRetriedAllAccounts) {
-                            runGoogleCredentialRequest(call, serverClientId, false, true);
-                            return;
+                        @Override
+                        public void onError(@NonNull GetCredentialException err) {
+                            if (err instanceof GetCredentialCancellationException) {
+                                settleReject(call, settled, "Google Sign-In was cancelled.", "SIGN_IN_CANCELLED", err);
+                                return;
+                            }
+                            if ((err instanceof NoCredentialException || err instanceof GetCredentialUnsupportedException)
+                                    && useSignInButtonOption
+                                    && !usedFallbackOneTap) {
+                                activity.runOnUiThread(() ->
+                                        runGoogleCredentialRequest(call, activity, serverClientId, false, true, settled)
+                                );
+                                return;
+                            }
+
+                            String rawMsg = err.getMessage() != null ? err.getMessage().trim() : "";
+                            String errType = err.getType() != null ? err.getType() : err.getClass().getSimpleName();
+                            if (rawMsg.contains("28444") || rawMsg.contains("DEVELOPER_ERROR")) {
+                                settleReject(
+                                        call,
+                                        settled,
+                                        "Google OAuth setup mismatch [28444]: Verify Android OAuth Client in Google Cloud uses package com.ironarpit.idstudio and the release keystore SHA-1 in the same project as the Web Client ID. (" + rawMsg + ")",
+                                        "DEVELOPER_ERROR",
+                                        err
+                                );
+                                return;
+                            }
+                            if (err instanceof NoCredentialException) {
+                                settleReject(
+                                        call,
+                                        settled,
+                                        "No Google account is available on this device or Android OAuth client verification failed. Check Google account sign-in in Android Settings and package/SHA-1 setup. (" + (rawMsg.isEmpty() ? errType : rawMsg) + ")",
+                                        "NO_CREDENTIAL",
+                                        err
+                                );
+                                return;
+                            }
+                            if (err instanceof GetCredentialProviderConfigurationException || err instanceof GetCredentialUnsupportedException) {
+                                settleReject(
+                                        call,
+                                        settled,
+                                        "Android Credential Manager / Google Play Services provider unavailable (" + errType + (rawMsg.isEmpty() ? "" : ": " + rawMsg) + "). Update Google Play Services and try again.",
+                                        "PROVIDER_UNAVAILABLE",
+                                        err
+                                );
+                                return;
+                            }
+
+                            String detail = rawMsg.isEmpty() ? errType : (errType + ": " + rawMsg);
+                            settleReject(call, settled, "Google Sign-In failed (" + detail + ").", "GOOGLE_SIGN_IN_FAILED", err);
                         }
-                        if (err instanceof GetCredentialCancellationException) {
-                            call.reject("Google Sign-In was cancelled.", "SIGN_IN_CANCELLED");
-                            return;
-                        }
-                        call.reject("Google Sign-In failed: " + err.getMessage(), err);
                     }
-                }
-        );
+            );
+        } catch (Throwable unexpected) {
+            String msg = unexpected.getMessage() != null ? unexpected.getMessage() : unexpected.getClass().getSimpleName();
+            settleReject(
+                    call,
+                    settled,
+                    "Android Google Sign-In threw an unexpected error: " + msg,
+                    "NATIVE_SIGNIN_EXCEPTION",
+                    unexpected
+            );
+        }
     }
 }

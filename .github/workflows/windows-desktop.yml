@@ -31,10 +31,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_CONTROLLED: ${{ inputs.controlled_build }}
           VAR_WINDOWS_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID || vars.GOOGLE_DESKTOP_CLIENT_ID }}
+          VAR_WEB_DASHBOARD_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           VAR_LEASE_PUBLIC_KEY: ${{ vars.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY }}
         run: |
           if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_CONTROLLED -eq "true") {
-            $winClientId = if ($env:VAR_WINDOWS_DESKTOP_CLIENT_ID) { ($env:VAR_WINDOWS_DESKTOP_CLIENT_ID -replace '[\r\n]+', '').Trim() } else { "" }
+            $winClientId = if ($env:VAR_WINDOWS_DESKTOP_CLIENT_ID) { ($env:VAR_WINDOWS_DESKTOP_CLIENT_ID -replace '[\r\n]+', '').Trim().Trim('"', "'").Trim() } else { "" }
             $leasePubKey = if ($env:VAR_LEASE_PUBLIC_KEY) { ($env:VAR_LEASE_PUBLIC_KEY -replace '[\r\n]+', ' ').Trim() } else { "" }
             "controlled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             "ARTIFACT_NAME=ID-STUDIO-Windows-Controlled-Installer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -56,6 +57,8 @@ jobs:
       - name: Validate controlled build Google OAuth variables
         if: steps.build_mode.outputs.controlled == 'true'
         shell: pwsh
+        env:
+          VAR_WEB_DASHBOARD_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID)) {
             Write-Error "Missing GitHub Actions variable VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID (or GOOGLE_DESKTOP_CLIENT_ID) required for controlled Windows Google Sign-In."
@@ -63,6 +66,15 @@ jobs:
           }
           if ($env:VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID -match 'REPLACE_WITH|PLACEHOLDER') {
             Write-Error "VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID contains a placeholder value."
+            exit 1
+          }
+          if ($env:VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID -notmatch '^[0-9]+-[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$') {
+            Write-Error "VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID must be a valid Google Desktop OAuth Client ID ending in .apps.googleusercontent.com (without quotes or spaces)."
+            exit 1
+          }
+          $webId = if ($env:VAR_WEB_DASHBOARD_CLIENT_ID) { $env:VAR_WEB_DASHBOARD_CLIENT_ID.Trim().Trim('"', "'").Trim() } else { "" }
+          if (-not [string]::IsNullOrWhiteSpace($webId) -and $webId -eq $env:VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID) {
+            Write-Error "VITE_GOOGLE_WINDOWS_DESKTOP_CLIENT_ID matches GOOGLE_CLIENT_ID (Web client). Windows EXE must use a Google Cloud Desktop app OAuth Client ID."
             exit 1
           }
           if (-not [string]::IsNullOrWhiteSpace($env:VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY)) {

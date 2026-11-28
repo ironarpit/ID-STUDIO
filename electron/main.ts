@@ -279,12 +279,19 @@ if (!gotSingleInstanceLock) {
           clientId,
           workerBaseUrl,
           openSystemBrowser: async (authUrl) => {
-            openApprovedExternalUrl(authUrl);
+            const parsed = new URL(authUrl);
+            if (parsed.protocol !== 'https:' || parsed.hostname !== 'accounts.google.com') {
+              throw new Error('Blocked unexpected external OAuth URL.');
+            }
+            await shell.openExternal(parsed.toString());
           },
           focusAppWindow: () => {
-            if (mainWindow) {
+            if (mainWindow && !mainWindow.isDestroyed()) {
               if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.show();
+              mainWindow.setAlwaysOnTop(true);
               mainWindow.focus();
+              mainWindow.setAlwaysOnTop(false);
             }
           },
         });

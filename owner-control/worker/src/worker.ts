@@ -19,9 +19,21 @@ export { OwnerControlDurableObject };
 const SESSION_COOKIE_NAME = 'idstudio_owner_session';
 const DO_SINGLETON_NAME = 'id-studio-owner-control-primary';
 
+function cleanConfigValue(raw: string | undefined): string {
+  if (typeof raw !== 'string') return '';
+  let cleaned = raw.trim();
+  while (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
 function isConfiguredValue(raw: string | undefined): boolean {
-  if (!raw) return false;
-  const trimmed = raw.trim();
+  const trimmed = cleanConfigValue(raw);
   if (!trimmed) return false;
   const upper = trimmed.toUpperCase();
   return !upper.startsWith('REPLACE_WITH_') && !upper.includes('PLACEHOLDER');
@@ -31,8 +43,8 @@ function getAllowedClientAudiences(env: WorkerEnv): string | undefined {
   const collected = new Set<string>();
   const addList = (raw: string | undefined) => {
     if (!isConfiguredValue(raw)) return;
-    for (const part of raw!.split(',')) {
-      const cleaned = part.trim();
+    for (const part of cleanConfigValue(raw).split(',')) {
+      const cleaned = cleanConfigValue(part);
       if (cleaned && isConfiguredValue(cleaned)) collected.add(cleaned);
     }
   };
@@ -349,12 +361,12 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
         if (method === 'GET' && path === '/api/client/config') {
           const leasePublicKeyJwk = resolveLeasePublicKeyJwk(env);
           const androidServerClientId = isConfiguredValue(env.GOOGLE_ANDROID_CLIENT_ID)
-            ? env.GOOGLE_ANDROID_CLIENT_ID!.trim()
+            ? cleanConfigValue(env.GOOGLE_ANDROID_CLIENT_ID)
             : isConfiguredValue(env.GOOGLE_CLIENT_ID)
-              ? env.GOOGLE_CLIENT_ID!.trim()
+              ? cleanConfigValue(env.GOOGLE_CLIENT_ID)
               : null;
           const desktopClientId = isConfiguredValue(env.GOOGLE_DESKTOP_CLIENT_ID)
-            ? env.GOOGLE_DESKTOP_CLIENT_ID!.trim()
+            ? cleanConfigValue(env.GOOGLE_DESKTOP_CLIENT_ID)
             : null;
           const now = overrides?.nowMs ? overrides.nowMs() : Date.now();
           return applySecurityHeaders(
@@ -826,29 +838,41 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
             }
 
             const desktopClientId = isConfiguredValue(env.GOOGLE_DESKTOP_CLIENT_ID)
-              ? env.GOOGLE_DESKTOP_CLIENT_ID!.trim()
-              : isConfiguredValue(env.GOOGLE_CLIENT_ID)
-                ? env.GOOGLE_CLIENT_ID!.trim()
-                : '';
+              ? cleanConfigValue(env.GOOGLE_DESKTOP_CLIENT_ID)
+              : '';
 
             if (!desktopClientId) {
               return applySecurityHeaders(
-                apiJson({ error: 'desktop_oauth_not_configured' }, 503),
+                apiJson(
+                  {
+                    error: 'desktop_oauth_not_configured',
+                    message:
+                      'Cloudflare Worker GOOGLE_DESKTOP_CLIENT_ID is not configured. Add the Desktop OAuth Client ID and GOOGLE_DESKTOP_CLIENT_SECRET to Cloudflare Worker settings.',
+                  },
+                  503
+                ),
                 originCheck.corsOrigin,
                 securityHeadersOpts
               );
             }
 
-            if (body.clientId && body.clientId.trim() !== desktopClientId) {
+            if (body.clientId && cleanConfigValue(body.clientId) !== desktopClientId) {
               return applySecurityHeaders(
-                apiJson({ error: 'invalid_desktop_client_id' }, 400),
+                apiJson(
+                  {
+                    error: 'invalid_desktop_client_id',
+                    message:
+                      'Windows Desktop OAuth Client ID does not match Cloudflare Worker GOOGLE_DESKTOP_CLIENT_ID.',
+                  },
+                  400
+                ),
                 originCheck.corsOrigin,
                 securityHeadersOpts
               );
             }
 
             const desktopSecret = isConfiguredValue(env.GOOGLE_DESKTOP_CLIENT_SECRET)
-              ? env.GOOGLE_DESKTOP_CLIENT_SECRET!.trim()
+              ? cleanConfigValue(env.GOOGLE_DESKTOP_CLIENT_SECRET)
               : undefined;
 
             let idToken: string;
@@ -883,11 +907,12 @@ export function createOwnerControlHandler(overrides?: WorkerRuntimeOverrides) {
                 error_description?: string;
               };
               if (!tokenRes.ok || !tokenData.id_token) {
+                const detail = tokenData.error_description || tokenData.error || 'Failed to exchange Google authorization code.';
                 return applySecurityHeaders(
                   apiJson(
                     {
                       error: 'oauth_exchange_failed',
-                      message: tokenData.error_description || tokenData.error || 'Failed to exchange Google authorization code.',
+                      message: `Google OAuth token exchange failed (${tokenData.error || tokenRes.status}): ${detail}`,
                     },
                     401
                   ),

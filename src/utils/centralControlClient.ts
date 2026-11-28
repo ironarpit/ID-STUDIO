@@ -721,12 +721,21 @@ export class CentralControlClient {
       };
     }
 
-    await this.ensureRemotePublicConfig();
+    let androidServerClientId = this.config.androidServerClientId;
+    let windowsDesktopClientId = this.config.windowsDesktopClientId;
 
-    const androidServerClientId =
-      this.config.androidServerClientId || this.discoveredClientIds.android || '';
-    const windowsDesktopClientId =
-      this.config.windowsDesktopClientId || this.discoveredClientIds.windows || '';
+    const targetClientId =
+      this.config.targetPlatform === 'android' ? androidServerClientId : windowsDesktopClientId;
+
+    // Only block on /api/client/config if the target platform's OAuth client ID was not baked into the build.
+    // /api/client/register also supplies leasePublicKeyJwk, so a cached or delayed config fetch never blocks Google Sign-In.
+    if (!targetClientId) {
+      await this.ensureRemotePublicConfig();
+      androidServerClientId =
+        androidServerClientId || this.discoveredClientIds.android || '';
+      windowsDesktopClientId =
+        windowsDesktopClientId || this.discoveredClientIds.windows || '';
+    }
 
     const googleAuth = await this.nativeBridge.signInWithGoogle({
       androidServerClientId,
@@ -734,27 +743,40 @@ export class CentralControlClient {
       workerBaseUrl: this.config.workerBaseUrl,
     });
 
-    const regRes = await this.apiJson<{
-      installationId?: string;
-      status?: string;
-      accountStatus?: string;
-      globalAppEnabled?: boolean;
-      challenge?: { challengeId: string; signingPayload: string };
-      leasePublicKeyJwk?: JsonWebKey | null;
-      error?: string;
-      message?: string;
-    }>('/api/client/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        installationId: identity.installationId,
-        platform: identity.platform,
-        deviceLabel: identity.deviceLabel,
-        osVersion: identity.osVersion,
-        appVersion: identity.appVersion,
-        publicKeyJwk: identity.publicKeyJwk,
-        googleIdToken: googleAuth.idToken,
-      }),
-    });
+    let regRes: {
+      status: number;
+      data: {
+        installationId?: string;
+        status?: string;
+        accountStatus?: string;
+        globalAppEnabled?: boolean;
+        challenge?: { challengeId: string; signingPayload: string };
+        leasePublicKeyJwk?: JsonWebKey | null;
+        error?: string;
+        message?: string;
+      };
+    };
+    try {
+      regRes = await this.apiJson('/api/client/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          installationId: identity.installationId,
+          platform: identity.platform,
+          deviceLabel: identity.deviceLabel,
+          osVersion: identity.osVersion,
+          appVersion: identity.appVersion,
+          publicKeyJwk: identity.publicKeyJwk,
+          googleIdToken: googleAuth.idToken,
+        }),
+      });
+    } catch (err) {
+      if (err instanceof NetworkUnavailableError) {
+        throw new Error(
+          `Google Sign-In succeeded, but ID STUDIO could not reach the Owner Control server (${this.config.workerBaseUrl}). Ensure internet connectivity and verify the Cloudflare Worker deployment is up to date. (${err.message})`
+        );
+      }
+      throw err;
+    }
 
     if (regRes.status !== 200 || !regRes.data.challenge) {
       throw new Error(regRes.data.message || regRes.data.error || 'Device registration failed.');

@@ -33,13 +33,14 @@ jobs:
           VAR_LEASE_PUBLIC_KEY: ${{ vars.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CONTROLLED" = "true" ]; then
+            CLEAN_ANDROID_CLIENT_ID="$(printf '%s' "$VAR_ANDROID_WEB_CLIENT_ID" | tr -d " \t\r\n\"'")"
             echo "controlled=true" >> "$GITHUB_OUTPUT"
             echo "ARTIFACT_NAME=id-studio-controlled-release-apk" >> "$GITHUB_ENV"
             echo "VITE_CENTRAL_CONTROL_ENABLED=true" >> "$GITHUB_ENV"
             echo "VITE_OWNER_CONTROL_URL=https://id-studio-owner-control.ironarpit.workers.dev" >> "$GITHUB_ENV"
             {
               echo "VITE_GOOGLE_ANDROID_WEB_CLIENT_ID<<EOF_ANDROID_CLIENT"
-              printf '%s\n' "$VAR_ANDROID_WEB_CLIENT_ID"
+              printf '%s\n' "$CLEAN_ANDROID_CLIENT_ID"
               echo "EOF_ANDROID_CLIENT"
             } >> "$GITHUB_ENV"
             if [ -n "$VAR_LEASE_PUBLIC_KEY" ]; then
@@ -75,6 +76,10 @@ jobs:
               exit 1
               ;;
           esac
+          if ! printf '%s' "$VITE_GOOGLE_ANDROID_WEB_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$'; then
+            echo "::error::VITE_GOOGLE_ANDROID_WEB_CLIENT_ID must be a valid Google Web OAuth Client ID ending in .apps.googleusercontent.com (without quotes or spaces)."
+            exit 1
+          fi
           if [ -n "${VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY:-}" ]; then
             node -e '
               const jwk = JSON.parse(process.env.VITE_OWNER_CONTROL_LEASE_PUBLIC_KEY);
