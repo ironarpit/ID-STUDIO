@@ -275,6 +275,30 @@ if (!gotSingleInstanceLock) {
     });
 
     ipcMain.handle(
+      'idstudio:open-external-url',
+      async (event, args: { url?: string }) => {
+        assertTrustedSender(event);
+        const rawUrl = typeof args?.url === 'string' ? args.url.trim() : '';
+        if (!rawUrl) {
+          return { ok: false, error: 'Missing external URL.' };
+        }
+        try {
+          const parsed = new URL(rawUrl);
+          if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+            return { ok: false, error: 'Only secure https:// external URLs are permitted.' };
+          }
+          await shell.openExternal(parsed.toString());
+          return { ok: true };
+        } catch (err: any) {
+          return {
+            ok: false,
+            error: err?.message || 'Unable to launch external application.',
+          };
+        }
+      }
+    );
+
+    ipcMain.handle(
       'idstudio-control:google-oauth-pkce',
       async (event, args: { clientId?: string; workerBaseUrl?: string }) => {
         assertTrustedSender(event);

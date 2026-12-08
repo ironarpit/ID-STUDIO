@@ -71,10 +71,18 @@ import { FocusFlaggedIssuesView } from './components/focus/FocusFlaggedIssuesVie
 import { FocusHistoryView } from './components/focus/FocusHistoryView';
 import { FocusUploadModal } from './components/focus/FocusUploadModal';
 import { evaluateFocusProductsWithLiveStock, evaluateFocusOfferProducts } from './utils/focusMatcher';
+import { CustomerIQDashboard } from './components/customerIq/CustomerIQDashboard';
+import { CustomerQuickEntryView } from './components/customerIq/CustomerQuickEntryView';
+import { CustomerRegistrationView } from './components/customerIq/CustomerRegistrationView';
+import { CustomerDatabaseView } from './components/customerIq/CustomerDatabaseView';
+import { CustomerImportExportView } from './components/customerIq/CustomerImportExportView';
+import { WhatsAppCampaignManagerView } from './components/customerIq/WhatsAppCampaignManagerView';
 
-import { Product, StockReportMeta, ScanHistoryItem, AnalyticsViewType, AppMode, ComputedProductAnalytics, AuditSession, AuditProductResult, AuditType, UploadProgressData, FocusMaster, FocusType } from './types';
+import { Product, StockReportMeta, ScanHistoryItem, AnalyticsViewType, AppMode, ComputedProductAnalytics, AuditSession, AuditProductResult, AuditType, UploadProgressData, FocusMaster, FocusType, CustomerRecord, WhatsAppCampaignRecord } from './types';
 import { createSession } from './utils/auditStorage';
 import { loadAllFocusMasters, saveFocusMaster, setActiveFocusMaster, deleteFocusMaster } from './utils/focusStorage';
+import { CUSTOMERS_CHANGED_EVENT, computeCustomerDashboardStats, getAllCustomers } from './utils/customerStorage';
+import { CAMPAIGNS_CHANGED_EVENT, getAllCampaigns } from './utils/whatsappCampaigns';
 import { playSuccessBeep, playErrorBeep, playWarningBeep, triggerVibration } from './utils/audio';
 import { cleanBarcode } from './utils/fileParser';
 import {
@@ -110,6 +118,34 @@ import { Sparkles, ScanLine, Camera, Upload, Layers, Flame, ListFilter, Plus, Sh
 
 const STORAGE_KEY_CLEARED = 'stockscan_cleared_v1';
 
+function safeStorageGet(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function safeStorageRemove(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
 export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [stockVariations, setStockVariations] = useState<Record<string, StockVariation>>(loadStockVariations);
@@ -141,7 +177,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<AnalyticsViewType>('bsmiq_home');
   const [viewHistory, setViewHistory] = useState<AnalyticsViewType[]>([]);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    return localStorage.getItem('stockscan_theme') === 'dark';
+    return safeStorageGet('stockscan_theme') === 'dark';
   });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -220,7 +256,55 @@ export default function App() {
     loadFocusMastersData();
   }, [selectedStoreId]);
 
-  // App Mode Switch Handler (Cycles between BSM Stock IQ, BSM Floor IQ, and BSM Focus IQ)
+  // Customer IQ State & Synchronization
+  const [customersList, setCustomersList] = useState<CustomerRecord[]>([]);
+  const [campaignsList, setCampaignsList] = useState<WhatsAppCampaignRecord[]>([]);
+  const [customerSearchSeed, setCustomerSearchSeed] = useState<string>('');
+
+  const customerStats = useMemo(() => {
+    return computeCustomerDashboardStats(customersList);
+  }, [customersList]);
+
+  const activeCampaignsCount = useMemo(() => {
+    return campaignsList.filter((c) => c.status !== 'completed').length;
+  }, [campaignsList]);
+
+  const loadCustomersData = async () => {
+    try {
+      const list = await getAllCustomers();
+      setCustomersList(list);
+    } catch (e) {
+      console.warn('Error loading customers:', e);
+    }
+  };
+
+  const loadCampaignsData = async () => {
+    try {
+      const list = await getAllCampaigns();
+      setCampaignsList(list);
+    } catch (e) {
+      console.warn('Error loading WhatsApp campaigns:', e);
+    }
+  };
+
+  useEffect(() => {
+    loadCustomersData();
+    loadCampaignsData();
+    const handleCustomersChanged = () => {
+      loadCustomersData();
+    };
+    const handleCampaignsChanged = () => {
+      loadCampaignsData();
+    };
+    window.addEventListener(CUSTOMERS_CHANGED_EVENT, handleCustomersChanged);
+    window.addEventListener(CAMPAIGNS_CHANGED_EVENT, handleCampaignsChanged);
+    return () => {
+      window.removeEventListener(CUSTOMERS_CHANGED_EVENT, handleCustomersChanged);
+      window.removeEventListener(CAMPAIGNS_CHANGED_EVENT, handleCampaignsChanged);
+    };
+  }, []);
+
+  // App Mode Switch Handler (Cycles between BSM Stock IQ, BSM Floor IQ, BSM Focus IQ, and BSM Customer IQ)
   const handleToggleAppMode = () => {
     setAppMode((prevMode) => {
       let nextMode: AppMode = 'stock_iq';
@@ -228,27 +312,27 @@ export default function App() {
         nextMode = 'floor_iq';
       } else if (prevMode === 'floor_iq') {
         nextMode = 'focus_iq';
+      } else if (prevMode === 'focus_iq') {
+        nextMode = 'customer_iq';
       } else {
         nextMode = 'stock_iq';
       }
 
       if (nextMode === 'floor_iq') {
-        setCurrentView((prevView) => {
-          const isFloorView = prevView === 'floor_audit' || prevView === 'floor_audit_runner' || prevView === 'flagged_followup' || prevView === 'near_expiry';
-          return isFloorView ? prevView : 'floor_audit';
-        });
+        setCurrentView((prevView) => (isFloorViewType(prevView) ? prevView : 'floor_audit'));
         setToast({ message: 'Switched mode to Floor IQ', type: 'info' });
       } else if (nextMode === 'focus_iq') {
-        setCurrentView((prevView) => {
-          const isFocusView = prevView === 'focus_home' || prevView === 'core_focus' || prevView === 'non_core_focus' || prevView === 'core_focus_issues' || prevView === 'non_core_focus_issues' || prevView === 'core_focus_offers' || prevView === 'non_core_focus_offers';
-          return isFocusView ? prevView : 'focus_home';
-        });
+        setCurrentView((prevView) => (isFocusViewType(prevView) ? prevView : 'focus_home'));
         setToast({ message: 'Switched mode to Focus IQ', type: 'info' });
+      } else if (nextMode === 'customer_iq') {
+        setCurrentView((prevView) => (isCustomerViewType(prevView) ? prevView : 'customer_quick_entry'));
+        setToast({ message: 'Switched mode to Connect IQ', type: 'info' });
       } else {
-        setCurrentView((prevView) => {
-          const isStockView = prevView !== 'floor_audit' && prevView !== 'floor_audit_runner' && prevView !== 'flagged_followup' && prevView !== 'near_expiry' && prevView !== 'focus_home' && prevView !== 'core_focus' && prevView !== 'non_core_focus' && prevView !== 'core_focus_issues' && prevView !== 'non_core_focus_issues' && prevView !== 'core_focus_offers' && prevView !== 'non_core_focus_offers';
-          return isStockView ? prevView : 'dashboard';
-        });
+        setCurrentView((prevView) =>
+          !isFloorViewType(prevView) && !isFocusViewType(prevView) && !isCustomerViewType(prevView)
+            ? prevView
+            : 'dashboard'
+        );
         setToast({ message: 'Switched mode to Stock IQ', type: 'info' });
       }
       return nextMode;
@@ -487,6 +571,14 @@ export default function App() {
     view === 'focus_flagged_issues' ||
     view === 'focus_history';
 
+  const isCustomerViewType = (view: AnalyticsViewType) =>
+    view === 'customer_quick_entry' ||
+    view === 'customer_dashboard' ||
+    view === 'customer_register' ||
+    view === 'customer_list' ||
+    view === 'customer_import_export' ||
+    view === 'customer_campaigns';
+
   const handleNavigateView = (newView: AnalyticsViewType, replace: boolean = false) => {
     if (newView === currentView) return;
     if (!replace) {
@@ -494,12 +586,15 @@ export default function App() {
     }
     const isFloorView = isFloorViewType(newView);
     const isFocusView = isFocusViewType(newView);
+    const isCustomerView = isCustomerViewType(newView);
     
     if (isFloorView && appMode !== 'floor_iq') {
       setAppMode('floor_iq');
     } else if (isFocusView && appMode !== 'focus_iq') {
       setAppMode('focus_iq');
-    } else if (!isFloorView && !isFocusView && appMode !== 'stock_iq') {
+    } else if (isCustomerView && appMode !== 'customer_iq') {
+      setAppMode('customer_iq');
+    } else if (!isFloorView && !isFocusView && !isCustomerView && appMode !== 'stock_iq') {
       setAppMode('stock_iq');
     }
 
@@ -517,6 +612,10 @@ export default function App() {
       newView === 'non_core_focus_check'
     ) {
       setFocusScope('non_core');
+    }
+
+    if (newView !== 'customer_list') {
+      setCustomerSearchSeed('');
     }
 
     setCurrentView(newView);
@@ -562,11 +661,14 @@ export default function App() {
       setViewHistory(nextHistory);
       const isFloor = isFloorViewType(targetView);
       const isFocus = isFocusViewType(targetView);
+      const isCustomer = isCustomerViewType(targetView);
       if (isFloor && appMode !== 'floor_iq') {
         setAppMode('floor_iq');
       } else if (isFocus && appMode !== 'focus_iq') {
         setAppMode('focus_iq');
-      } else if (!isFloor && !isFocus && appMode !== 'stock_iq') {
+      } else if (isCustomer && appMode !== 'customer_iq') {
+        setAppMode('customer_iq');
+      } else if (!isFloor && !isFocus && !isCustomer && appMode !== 'stock_iq') {
         setAppMode('stock_iq');
       }
       setCurrentView(targetView);
@@ -574,6 +676,10 @@ export default function App() {
     }
 
     // Fallback back navigation strictly within active module hierarchy:
+    if (isCustomerViewType(currentView) && currentView !== 'customer_quick_entry') {
+      setCurrentView('customer_quick_entry');
+      return;
+    }
     if (isFocusViewType(currentView) && currentView !== 'focus_home') {
       setCurrentView('focus_home');
       return;
@@ -582,7 +688,7 @@ export default function App() {
       setCurrentView('floor_audit');
       return;
     }
-    if (!isFocusViewType(currentView) && !isFloorViewType(currentView) && currentView !== 'dashboard' && currentView !== 'bsmiq_home') {
+    if (!isCustomerViewType(currentView) && !isFocusViewType(currentView) && !isFloorViewType(currentView) && currentView !== 'dashboard' && currentView !== 'bsmiq_home') {
       setCurrentView('dashboard');
       return;
     }
@@ -669,11 +775,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('stockscan_selected_store', selectedStoreId);
+    safeStorageSet('stockscan_selected_store', selectedStoreId);
   }, [selectedStoreId]);
 
   useEffect(() => {
-    localStorage.setItem('stockscan_theme', isDarkMode ? 'dark' : 'light');
+    safeStorageSet('stockscan_theme', isDarkMode ? 'dark' : 'light');
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
     } else {
@@ -735,7 +841,7 @@ export default function App() {
         // Fast startup: load cached IndexedDB data immediately
         const cachedProds = await getProductsDB(selectedStoreId);
         const cachedMeta = await getMetaDB(selectedStoreId);
-        const savedVersion = localStorage.getItem(`stockscan_version_${selectedStoreId}`);
+        const savedVersion = safeStorageGet(`stockscan_version_${selectedStoreId}`);
 
         if (isMounted && cachedProds && cachedProds.length > 0) {
           productsRef.current = cachedProds;
@@ -824,6 +930,8 @@ export default function App() {
       }
       setStockVariations({ ...restoredVariations });
       await loadFocusMastersData();
+      await loadCustomersData();
+      await loadCampaignsData();
 
       setSelectedProduct(null);
       setLastSearchedProduct(null);
@@ -833,7 +941,7 @@ export default function App() {
       setActiveBarcode('');
       setActiveAuditData(null);
 
-      setIsDarkMode(localStorage.getItem('stockscan_theme') === 'dark');
+      setIsDarkMode(safeStorageGet('stockscan_theme') === 'dark');
       window.dispatchEvent(new CustomEvent(PURCHASE_RESPONSIBILITY_CHANGED_EVENT));
 
       showToast(
@@ -1680,7 +1788,7 @@ export default function App() {
       // Persist active version locally
       const newVersionKey = String(response.version || serverStock?.version || '');
       if (newVersionKey) {
-        localStorage.setItem(`stockscan_version_${targetStore}`, newVersionKey);
+        safeStorageSet(`stockscan_version_${targetStore}`, newVersionKey);
       }
 
       // 2. Broadcast to all other open tabs on this device
@@ -1732,7 +1840,7 @@ export default function App() {
       setInspectProduct(null);
       setMatchingProducts([]);
       setActiveBarcode('');
-      localStorage.removeItem(`stockscan_version_${targetId}`);
+      safeStorageRemove(`stockscan_version_${targetId}`);
       lastSyncVersionRef.current = null;
 
       await clearStoreDB(targetId).catch(() => {});
@@ -1858,6 +1966,8 @@ export default function App() {
           nonCoreIssuesCount={nonCoreIssuesCount}
           coreOfferMismatchCount={coreOfferMismatchCount}
           nonCoreOfferMismatchCount={nonCoreOfferMismatchCount}
+          customerTotalCount={customerStats.totalCustomers}
+          activeCampaignsCount={activeCampaignsCount}
         />
 
         {/* Content Canvas */}
@@ -1870,14 +1980,14 @@ export default function App() {
               onSelectView={handleNavigateView}
               onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
               isDarkMode={isDarkMode}
-              canGoBack={viewHistory.length > 0 || currentView !== 'dashboard'}
+              canGoBack={viewHistory.length > 0 || (currentView !== 'dashboard' && currentView !== 'customer_quick_entry')}
               onGoBack={handleGoBack}
               previousViewTitle={viewHistory.length > 0 ? (VIEW_TITLES[viewHistory[viewHistory.length - 1]] || 'Previous') : 'Home Dashboard'}
             />
           )}
 
           {/* Persistent Store Floor Barcode Search & Quick Actions Bar */}
-          {!isFloorViewType(currentView) && !isFocusViewType(currentView) && (
+          {!isFloorViewType(currentView) && !isFocusViewType(currentView) && !isCustomerViewType(currentView) && (
             <div className={`p-3 border-b shadow-2xs ${
               isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}>
@@ -2001,11 +2111,14 @@ export default function App() {
                 onOpenStockIq={() => handleNavigateView('dashboard')}
                 onOpenFloorIq={() => handleNavigateView('floor_audit')}
                 onOpenFocusIq={() => handleNavigateView('focus_home')}
+                onOpenCustomerIq={() => handleNavigateView('customer_quick_entry')}
                 summary={dashboardSummary}
                 reportMeta={reportMeta}
                 coreCheckStatus={coreCheckStatus}
                 nonCoreCheckStatus={nonCoreCheckStatus}
                 hasActiveFloorAudit={Boolean(activeAuditData)}
+                customerTotalCount={customerStats.totalCustomers}
+                customerNewThisMonthCount={customerStats.newThisMonthCount}
                 isDarkMode={isDarkMode}
                 onOpenSettings={() => setIsAdminSettingsOpen(true)}
               />
@@ -2562,8 +2675,76 @@ export default function App() {
               />
             )}
 
+            {/* Customer IQ Views */}
+            {currentView === 'customer_quick_entry' && (
+              <CustomerQuickEntryView
+                customers={customersList}
+                onNavigateView={handleNavigateView}
+                onReloadCustomers={loadCustomersData}
+                isDarkMode={isDarkMode}
+                showToast={showToast}
+              />
+            )}
+
+            {currentView === 'customer_dashboard' && (
+              <CustomerIQDashboard
+                customers={customersList}
+                stats={customerStats}
+                activeCampaignsCount={activeCampaignsCount}
+                onNavigateView={handleNavigateView}
+                onOpenSearchInDatabase={(query) => {
+                  setCustomerSearchSeed(query);
+                  handleNavigateView('customer_list');
+                }}
+                onReloadCustomers={loadCustomersData}
+                isDarkMode={isDarkMode}
+                showToast={showToast}
+              />
+            )}
+
+            {currentView === 'customer_register' && (
+              <CustomerRegistrationView
+                onNavigateView={handleNavigateView}
+                onReloadCustomers={loadCustomersData}
+                isDarkMode={isDarkMode}
+                showToast={showToast}
+              />
+            )}
+
+            {currentView === 'customer_list' && (
+              <CustomerDatabaseView
+                customers={customersList}
+                initialSearchQuery={customerSearchSeed}
+                onNavigateView={handleNavigateView}
+                onReloadCustomers={loadCustomersData}
+                isDarkMode={isDarkMode}
+                showToast={showToast}
+              />
+            )}
+
+            {currentView === 'customer_import_export' && (
+              <CustomerImportExportView
+                customers={customersList}
+                onNavigateView={handleNavigateView}
+                onReloadCustomers={loadCustomersData}
+                isDarkMode={isDarkMode}
+                showToast={showToast}
+              />
+            )}
+
+            {currentView === 'customer_campaigns' && (
+              <WhatsAppCampaignManagerView
+                customers={customersList}
+                campaigns={campaignsList}
+                onNavigateView={handleNavigateView}
+                onReloadCampaigns={loadCampaignsData}
+                isDarkMode={isDarkMode}
+                showToast={showToast}
+              />
+            )}
+
             {/* Scan History Strip */}
-            {scanHistory.length > 0 && (
+            {!isCustomerViewType(currentView) && scanHistory.length > 0 && (
               <ScanHistory
                 history={scanHistory}
                 onSelectHistoryProduct={(p) => {
@@ -2707,7 +2888,7 @@ export default function App() {
             setScanHistory([]);
             setAllFocusMasters([]);
             setActiveAuditData(null);
-            localStorage.setItem(STORAGE_KEY_CLEARED, 'true');
+            safeStorageSet(STORAGE_KEY_CLEARED, 'true');
             setToast({
               message: 'Offline app data and storage cleared completely.',
               type: 'info'
@@ -2869,8 +3050,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Compact Scanner Mode Indicator (Hidden on Floor IQ & Focus IQ screens where it's integrated in the compact header) */}
-      {!isFloorViewType(currentView) && !isFocusViewType(currentView) && (
+      {/* Floating Compact Scanner Mode Indicator (Hidden on Floor IQ, Focus IQ & Customer IQ screens) */}
+      {!isFloorViewType(currentView) && !isFocusViewType(currentView) && !isCustomerViewType(currentView) && (
         <div className="fixed bottom-3.5 right-3.5 z-40 sm:bottom-4 sm:right-4 no-print pointer-events-auto">
           <ScannerModeIndicator
             mode={scannerMode}

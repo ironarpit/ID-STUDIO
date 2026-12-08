@@ -282,9 +282,26 @@ test('IndexedDB schema version is >= 16 and upgrade handler idempotently preserv
 
   ensureObjectStoresAndIndexes(mockDb, mockTx);
 
-  assert.deepEqual(createdStores, [STORE_PURCHASE_MASTER, STORE_PURCHASE_RECORDS]);
+  assert.deepEqual(createdStores, [
+    STORE_PURCHASE_MASTER,
+    STORE_PURCHASE_RECORDS,
+    'customers',
+    'customer_activity',
+    'customer_campaigns',
+  ]);
   assert.deepEqual(createdIndexes, [
     { store: STORE_PURCHASE_RECORDS, index: 'bansalCode', keyPath: 'bansalCode' },
+    { store: 'customers', index: 'normalizedMobile', keyPath: 'normalizedMobile' },
+    { store: 'customers', index: 'status', keyPath: 'status' },
+    { store: 'customers', index: 'whatsappConsent', keyPath: 'whatsappConsent' },
+    { store: 'customers', index: 'registrationDate', keyPath: 'registrationDate' },
+    { store: 'customers', index: 'createdAt', keyPath: 'createdAt' },
+    { store: 'customer_activity', index: 'customerId', keyPath: 'customerId' },
+    { store: 'customer_activity', index: 'normalizedMobile', keyPath: 'normalizedMobile' },
+    { store: 'customer_activity', index: 'timestamp', keyPath: 'timestamp' },
+    { store: 'customer_campaigns', index: 'createdAt', keyPath: 'createdAt' },
+    { store: 'customer_campaigns', index: 'status', keyPath: 'status' },
+    { store: 'customer_campaigns', index: 'updatedAt', keyPath: 'updatedAt' },
   ]);
 });
 

@@ -111,8 +111,18 @@ export const Header: React.FC<HeaderProps> = ({
                   </span>
                   {/* Module Pill hidden on mobile, shown on tablet/desktop, omitted on ID STUDIO Home */}
                   {currentView !== 'bsmiq_home' && (
-                    <span className="hidden sm:inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-md border bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/60">
-                      {appMode === 'floor_iq' ? 'Floor IQ' : appMode === 'focus_iq' ? 'Focus IQ' : 'Stock IQ'}
+                    <span className={`hidden sm:inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-md border ${
+                      appMode === 'customer_iq'
+                        ? 'bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800/60'
+                        : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/60'
+                    }`}>
+                      {appMode === 'floor_iq'
+                        ? 'Floor IQ'
+                        : appMode === 'focus_iq'
+                        ? 'Focus IQ'
+                        : appMode === 'customer_iq'
+                        ? 'Connect IQ'
+                        : 'Stock IQ'}
                     </span>
                   )}
                 </div>

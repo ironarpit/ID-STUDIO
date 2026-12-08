@@ -28,12 +28,15 @@ export interface ElectronCentralControlBridge {
 export interface ElectronBridgeAPI {
   isElectron: boolean;
   platform: NodeJS.Platform;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
   centralControl: ElectronCentralControlBridge;
 }
 
 const electronAPI: ElectronBridgeAPI = {
   isElectron: true,
   platform: process.platform,
+  openExternalUrl: (url: string) =>
+    ipcRenderer.invoke('idstudio:open-external-url', { url }),
   centralControl: {
     getDeviceIdentity: () => ipcRenderer.invoke('idstudio-control:get-device-identity'),
     signChallenge: (payload: string) =>

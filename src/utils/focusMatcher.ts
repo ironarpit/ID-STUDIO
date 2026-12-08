@@ -594,9 +594,16 @@ export function parseFocusOffer(
 ): ParsedOfferResult {
   const raw = (offerText || '').trim();
   const text = raw.toLowerCase();
+  const hasValidSpecialPrice =
+    typeof specialPrice === 'number' && !isNaN(specialPrice) && specialPrice > 0;
+  const isPlaceholderOffer = /^(?:na|n\/a|none|nil|no\s*offer|-+|—+)$/i.test(raw);
+  const isGenericOfferLabel = /^(?:promo|offer|scheme|deal|discount|special\s*offer)$/i.test(raw);
 
-  // If explicit specialPrice was provided in master and no text or text references SP
-  if (typeof specialPrice === 'number' && !isNaN(specialPrice) && specialPrice > 0 && (!raw || text.includes('sp') || text.includes('special'))) {
+  // If explicit specialPrice was provided in master and no overriding offer text exists (or text references SP/generic label)
+  if (
+    hasValidSpecialPrice &&
+    (!raw || isPlaceholderOffer || isGenericOfferLabel || text.includes('sp') || text.includes('special'))
+  ) {
     const sp = Math.round(specialPrice * 100) / 100;
     return {
       offerType: 'EXPLICIT_SP',
@@ -606,7 +613,7 @@ export function parseFocusOffer(
     };
   }
 
-  if (!raw) {
+  if (!raw || isPlaceholderOffer) {
     // Check if discount property has value
     if (discount !== undefined && discount !== null && String(discount).trim() !== '') {
       const discStr = String(discount).trim();
@@ -647,7 +654,7 @@ export function parseFocusOffer(
       offerType: 'NO_OFFER',
       offerStatus: 'UNRECOGNIZED',
       expectedRetail: null,
-      calculationExplanation: 'No offer text provided'
+      calculationExplanation: raw ? 'No active offer specified' : 'No offer text provided'
     };
   }
 
@@ -664,8 +671,26 @@ export function parseFocusOffer(
     };
   }
 
-  // 2. Recognizable Multi-buy offers: B1G1, BUY 1 GET 1 FREE, B1G2, BUY 1 GET 2 FREE, BUY 2 GET 1 FREE, etc.
+  // 2. Recognizable Multi-buy offers: BOGO, B1G1, BUY 1 GET 1 FREE, B1G2, BUY 2 GET 1 FREE, 1+1, etc.
   // Rule: BUY X GET Y FREE -> Expected SP = MRP * X / (X + Y), rounded to 2 decimals.
+  if (/\bbogo\b/i.test(text)) {
+    if (currentStockIQMrp <= 0) {
+      return {
+        offerType: 'MULTI_BUY',
+        offerStatus: 'CORRECT',
+        expectedRetail: 0,
+        calculationExplanation: 'BOGO: MRP is ₹0'
+      };
+    }
+    const expectedSp = Math.round((currentStockIQMrp / 2) * 100) / 100;
+    return {
+      offerType: 'MULTI_BUY',
+      offerStatus: 'CORRECT',
+      expectedRetail: expectedSp,
+      calculationExplanation: `BOGO (B1G1): MRP ₹${currentStockIQMrp} / 2 = ₹${expectedSp.toFixed(2)}`
+    };
+  }
+
   let multiBuyMatch = text.match(/\bb\s*(\d+)\s*[-/]?\s*g\s*(\d+)\b/i);
   if (!multiBuyMatch) {
     multiBuyMatch = text.match(/\bbuy\s*(\d+)\s*(?:items?|pcs?|units?|packs?)?\s*(?:and\s*)?get\s*(\d+)(?:\s*(?:free|items?|pcs?|units?|packs?))?\b/i);
@@ -686,8 +711,6 @@ export function parseFocusOffer(
           calculationExplanation: `B${x}G${y}: MRP is ₹0`
         };
       }
-      // General rule: BUY X GET Y FREE -> Expected SP = MRP * X / (X + Y)
-      // Currency-safe rounding to 2 decimals
       const expectedSp = Math.round(((currentStockIQMrp * x) / (x + y)) * 100) / 100;
       let explanation = '';
       if (x === 1 && y === 1) {
@@ -702,9 +725,27 @@ export function parseFocusOffer(
 
       return {
         offerType: 'MULTI_BUY',
-        offerStatus: 'CORRECT', // evaluated against currentRetail in evaluateFocusOfferProducts
+        offerStatus: 'CORRECT',
         expectedRetail: expectedSp,
         calculationExplanation: explanation
+      };
+    }
+  }
+
+  // 2b. Bundle fixed price: e.g. "2 FOR 99", "BUY 2 FOR 149", "BUY 3 @ 199"
+  const bundlePriceMatch =
+    text.match(/\b(?:buy\s+)?([1-9]\d?)\s*for\s*(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)\b/i) ||
+    text.match(/\bbuy\s+([1-9]\d?)\s*@\s*(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)\b/i);
+  if (bundlePriceMatch) {
+    const qty = parseInt(bundlePriceMatch[1], 10);
+    const totalBundlePrice = parseFloat(bundlePriceMatch[2]);
+    if (qty > 0 && totalBundlePrice > 0) {
+      const unitExpected = Math.round((totalBundlePrice / qty) * 100) / 100;
+      return {
+        offerType: 'MULTI_BUY',
+        offerStatus: 'CORRECT',
+        expectedRetail: unitExpected,
+        calculationExplanation: `${qty} for ₹${totalBundlePrice} = ₹${unitExpected.toFixed(2)}/unit`
       };
     }
   }
@@ -760,7 +801,7 @@ export function parseFocusOffer(
   }
 
   // 5. Fixed Rupee Off: e.g. "125 off", "₹10 OFF", "46/- RS OFF", "60 RS OFF", "15 RS OFF", "save 20", "25/- off"
-  const rupeeMatch = text.match(/(?:(?:rs\.?|₹|flat|save|less)\s*)?(\d+(?:\.\d+)?)\s*(?:\/[-–])?\s*(?:rs\.?|₹)?\s*(?:off|discount|less|save)\b/i) 
+  const rupeeMatch = text.match(/(?:(?:rs\.?|₹|flat|save|less)\s*)?(\d+(?:\.\d+)?)\s*(?:\/[-–])?\s*(?:rs\.?|₹)?\s*(?:off|discount|less|save)\b/i)
     || text.match(/(?:save|less|off)\s*(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)/i)
     || text.match(/(\d+(?:\.\d+)?)\s*(?:rs\.?|₹)\s*off\b/i);
   if (rupeeMatch) {
@@ -774,8 +815,18 @@ export function parseFocusOffer(
     };
   }
 
+  // 5b. Fallback to explicit Special Price column if text alone could not be parsed into a formula
+  if (hasValidSpecialPrice) {
+    const sp = Math.round(specialPrice * 100) / 100;
+    return {
+      offerType: 'EXPLICIT_SP',
+      offerStatus: 'CORRECT',
+      expectedRetail: sp,
+      calculationExplanation: `Explicit Special Price = ₹${sp}`
+    };
+  }
+
   // 6. Ambiguous / unparseable multi-buy offers -> MANUAL_CHECK
-  // Keep Manual Check only for multi-buy offer strings that cannot be parsed safely or are ambiguous.
   const isAmbiguousMultiBuy = /(?:b\s*\d+\s*g|buy\s*\d+\s*get|\bfree\b|\bcombo\b|\bbuy\s*\d+\b|\bget\s*\d+\b)/i.test(text);
   if (isAmbiguousMultiBuy) {
     return {

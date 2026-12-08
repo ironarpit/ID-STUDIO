@@ -7,6 +7,7 @@ declare global {
     electronAPI?: {
       isElectron?: boolean;
       platform?: string;
+      openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
       centralControl?: {
         getDeviceIdentity: () => Promise<{
           installationId: string;

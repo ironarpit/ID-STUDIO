@@ -24,6 +24,7 @@ export interface FocusParsedFileResult {
     categoryColHeader?: string;
     mrpColHeader?: string;
     offerColHeader?: string;
+    specialPriceColHeader?: string;
   };
   items: FocusProductItem[];
   validation: FocusValidationStats;
@@ -122,116 +123,70 @@ function parseFocusNumber(val: any): number | undefined {
   return isNaN(num) ? undefined : num;
 }
 
-/**
- * Parses a Focus Excel or CSV file.
- * Prioritizes the 'PRINT' worksheet for CORE Focus files.
- */
-export async function parseFocusFile(file: File): Promise<FocusParsedFileResult> {
-  const fileName = file.name;
-  const isCsv = fileName.toLowerCase().endsWith('.csv');
+function extractExcelSheetMatrix(sheet: ExcelJS.Worksheet): any[][] {
+  const matrix: any[][] = [];
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    const rowVals: any[] = [];
+    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      let val = cell.value as any;
+      if (val !== null && val !== undefined) {
+        if (typeof val === 'object') {
+          if ('result' in val) {
+            const res = val.result;
+            if (res && typeof res === 'object' && 'error' in res) {
+              val = '';
+            } else {
+              val = res;
+            }
+          } else if ('richText' in val && Array.isArray(val.richText)) {
+            val = val.richText.map((t: any) => t.text).join('');
+          } else if ('text' in val) {
+            val = val.text;
+          } else if ('sharedFormula' in val || 'formula' in val) {
+            val = cell.text || '';
+          }
+        }
 
-  let rawMatrix: any[][] = [];
-  let detectedSheetName = 'Default';
-
-  if (isCsv) {
-    const text = await file.text();
-    const parsed = Papa.parse(text, { skipEmptyLines: false });
-    rawMatrix = parsed.data as any[][];
-    detectedSheetName = 'CSV Data';
-  } else {
-    const arrayBuffer = await file.arrayBuffer();
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(arrayBuffer);
-
-    // Pick worksheet: Prioritize "PRINT" sheet (case-insensitive), or sheets matching "NON CORE", "OFFERS", "FOCUS", etc.
-    let selectedSheet: ExcelJS.Worksheet | undefined;
-
-    // Pass 1: Prioritize "PRINT" sheet
-    workbook.eachSheet((sheet) => {
-      const cleanSheetName = sheet.name.trim().toLowerCase();
-      if (cleanSheetName === 'print' && sheet.rowCount > 0) {
-        selectedSheet = sheet;
-        detectedSheetName = sheet.name;
+        // Preserve Excel percentage cell formatting (e.g. 0.2 formatted as "20%" -> "20%")
+        const numFmt = typeof cell.numFmt === 'string' ? cell.numFmt : '';
+        if (typeof val === 'number' && !isNaN(val) && numFmt.includes('%')) {
+          const pct = Math.round(val * 10000) / 100;
+          rowVals[colNumber - 1] = `${pct}%`;
+        } else if (val === null || val === undefined) {
+          rowVals[colNumber - 1] = '';
+        } else {
+          rowVals[colNumber - 1] = typeof val === 'string' ? val.trim() : val;
+        }
+      } else {
+        rowVals[colNumber - 1] = '';
       }
     });
+    matrix.push(rowVals);
+  });
+  return matrix;
+}
 
-    // Pass 2: Check for sheets with "non core", "non-core", "focus", "offer" in name
-    if (!selectedSheet) {
-      workbook.eachSheet((sheet) => {
-        const cleanSheetName = sheet.name.trim().toLowerCase();
-        if ((cleanSheetName.includes('non core') || cleanSheetName.includes('non-core') || cleanSheetName.includes('noncore') || cleanSheetName.includes('offer') || cleanSheetName.includes('focus')) && sheet.rowCount > 0) {
-          if (!selectedSheet) {
-            selectedSheet = sheet;
-            detectedSheetName = sheet.name;
-          }
-        }
-      });
-    }
-
-    // Pass 3: Fallback to first non-empty worksheet
-    if (!selectedSheet) {
-      workbook.eachSheet((sheet) => {
-        if (!selectedSheet && sheet.rowCount > 0) {
-          selectedSheet = sheet;
-          detectedSheetName = sheet.name;
-        }
-      });
-    }
-
-    if (!selectedSheet) {
-      throw new Error('No readable worksheet found in the uploaded Focus Excel file.');
-    }
-
-    selectedSheet.eachRow({ includeEmpty: false }, (row) => {
-      const rowVals: any[] = [];
-      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        let val = cell.value;
-        if (val !== null && val !== undefined) {
-          if (typeof val === 'object') {
-            if ('result' in val) {
-              val = (val as any).result;
-            } else if ('richText' in val && Array.isArray((val as any).richText)) {
-              val = (val as any).richText.map((t: any) => t.text).join('');
-            } else if ('text' in val) {
-              val = (val as any).text;
-            }
-          }
-          // Preserve text formatting or convert to string
-          rowVals[colNumber - 1] = typeof val === 'string' ? val.trim() : val;
-        } else {
-          rowVals[colNumber - 1] = '';
-        }
-      });
-      rawMatrix.push(rowVals);
-    });
-  }
-
-  if (rawMatrix.length === 0) {
-    throw new Error('The uploaded file is empty.');
-  }
-
-  // Find best header row index
-  // Columns expected in Core Focus: CODE, CATEGORY, ITEM, MRP, OFFER
+function findBestHeaderRowIndex(rawMatrix: any[][]): { bestHeaderIdx: number; maxScore: number } {
   let bestHeaderIdx = 0;
   let maxScore = -1;
 
   for (let r = 0; r < Math.min(rawMatrix.length, 25); r++) {
     const row = rawMatrix[r] || [];
     let score = 0;
-    const rowNormStrings = row.map(cell => normHeader(String(cell || '')));
+    const rowNormStrings = row.map((cell) => normHeader(String(cell || '')));
 
     for (const str of rowNormStrings) {
       if (!str) continue;
-      // High score for exact core column matches
-      if (str === 'code' || str === 'itemcode' || str === 'bansalcode') score += 10;
-      else if (str === 'item' || str === 'itemname' || str === 'description') score += 10;
+      if (str === 'code' || str === 'itemcode' || str === 'bansalcode' || str === 'localcode') score += 10;
+      else if (str === 'item' || str === 'itemname' || str === 'description' || str === 'productname') score += 10;
       else if (str === 'category' || str === 'group') score += 8;
-      else if (str === 'mrp' || str === 'mrpamount') score += 8;
-      else if (str === 'offer' || str === 'scheme' || str === 'focusoffer') score += 8;
+      else if (str === 'mrp' || str === 'mrpamount' || str === 'focusmrp') score += 8;
+      else if (str === 'offer' || str === 'scheme' || str === 'focusoffer') score += 9;
+      else if (str === 'sp' || str === 'specialprice' || str === 'offerprice' || str === 'sellingprice') score += 7;
       else if (str.includes('code')) score += 5;
       else if (str.includes('item') || str.includes('product') || str.includes('particulars')) score += 5;
       else if (str.includes('offer') || str.includes('scheme') || str.includes('promo')) score += 5;
-      else if (str.includes('mrp') || str.includes('price')) score += 4;
+      else if (str.includes('mrp')) score += 4;
       else if (str.includes('category') || str.includes('brand')) score += 3;
     }
 
@@ -241,51 +196,140 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
     }
   }
 
+  return { bestHeaderIdx, maxScore };
+}
+
+/**
+ * Pure helper to extract normalized Focus products from a 2D sheet matrix.
+ */
+export function extractFocusFromMatrix(params: {
+  rawMatrix: any[][];
+  fileName: string;
+  sheetName: string;
+}): FocusParsedFileResult {
+  const { rawMatrix, fileName, sheetName } = params;
+  if (rawMatrix.length === 0) {
+    throw new Error('The uploaded file is empty.');
+  }
+
+  const { bestHeaderIdx } = findBestHeaderRowIndex(rawMatrix);
   const rawHeaders = rawMatrix[bestHeaderIdx] || [];
   const headers: string[] = rawHeaders.map((h, i) => String(h || '').trim() || `Column_${i + 1}`);
 
-  // Header column index finder
-  const findColIdx = (keywords: string[]): number => {
-    // Pass 1: exact normalized match
+  // Header column index finder:
+  // 1) Exact normalized header match always wins
+  // 2) Safe forward substring match (header contains keyword, NEVER keyword contains short header)
+  const findColIdx = (
+    keywords: string[],
+    options?: { excludeCols?: Set<number>; allowSubstring?: boolean }
+  ): number => {
+    const excludeCols = options?.excludeCols;
+    const allowSubstring = options?.allowSubstring !== false;
+
     for (let i = 0; i < headers.length; i++) {
+      if (excludeCols?.has(i)) continue;
       const nh = normHeader(headers[i]);
+      if (!nh) continue;
       if (keywords.includes(nh)) return i;
     }
-    // Pass 2: substring match
+
+    if (!allowSubstring) return -1;
+
     for (let i = 0; i < headers.length; i++) {
+      if (excludeCols?.has(i)) continue;
       const nh = normHeader(headers[i]);
-      if (keywords.some(kw => nh.includes(kw) || kw.includes(nh))) return i;
+      if (!nh || nh.length < 3) continue;
+      if (keywords.some((kw) => kw.length >= 3 && nh.includes(kw))) return i;
     }
     return -1;
   };
 
-  // Primary column matches according to user specifications:
-  // CODE -> Bansal / Local Code
-  // CATEGORY -> Category
-  // ITEM -> Product Name
-  // MRP -> Focus MRP
-  // OFFER -> Focus Offer
-  const codeCol = findColIdx(['code', 'bansalcode', 'bansal_code', 'itemcode', 'item_code', 'localcode', 'productcode', 'artno', 'plu', 'shortcode']);
-  const categoryCol = findColIdx(['category', 'group', 'subgroup', 'sub_group', 'dept', 'department', 'segment']);
-  const nameCol = findColIdx(['item', 'itemname', 'description', 'itemdescription', 'productdescription', 'productname', 'particulars', 'product', 'title', 'name']);
-  const mrpCol = findColIdx(['mrp', 'maxretailprice', 'listprice', 'markedprice', 'price']);
-  const offerCol = findColIdx([
-    'offer', 'focusoffer', 'scheme', 'consumeroffer', 'focusscheme', 
-    'promotion', 'deal', 'promo', 'offerdesc', 'offerdescription', 
-    'schemedetails', 'offerdetails', 'originaloffer', 'original_offer',
-    'originalscheme', 'original_scheme', 'promoofer', 'promotionaloffer',
-    'dealoffer', 'offers', 'schemes', 'remarks', 'details', 'plan', 'offertext'
+  const claimed = new Set<number>();
+
+  const codeCol = findColIdx([
+    'code', 'bansalcode', 'itemcode', 'localcode', 'productcode', 'artno', 'plu', 'shortcode'
   ]);
-  const brandCol = findColIdx(['brand', 'company', 'mfg', 'manufacturer']);
-  const discountCol = findColIdx(['discount', 'disc', 'discpercent', 'discountpercent', 'off']);
-  const specialPriceCol = findColIdx(['focusprice', 'specialprice', 'offerprice', 'saleprice', 'dealprice', 'rate', 'sp', 'sellingprice']);
+  if (codeCol !== -1) claimed.add(codeCol);
+
+  const categoryCol = findColIdx(
+    ['category', 'group', 'subgroup', 'dept', 'department', 'segment'],
+    { excludeCols: claimed }
+  );
+  if (categoryCol !== -1) claimed.add(categoryCol);
+
+  const nameCol = findColIdx(
+    ['item', 'itemname', 'description', 'itemdescription', 'productdescription', 'productname', 'particulars', 'product', 'title', 'name'],
+    { excludeCols: claimed }
+  );
+  if (nameCol !== -1) claimed.add(nameCol);
+
+  // Resolve Special Price / SP before MRP & Offer so headers like "OFFER PRICE" or "SP" aren't misclassified
+  const specialPriceCol = findColIdx(
+    ['focusprice', 'specialprice', 'offerprice', 'saleprice', 'dealprice', 'sellingprice', 'sp', 'netrate', 'netprice', 'finalsp', 'ratesp'],
+    { excludeCols: claimed }
+  );
+  if (specialPriceCol !== -1) claimed.add(specialPriceCol);
+
+  // Resolve MRP strictly first, then safe fallback excluding cost/offer/sp columns
+  let mrpCol = findColIdx(
+    ['mrp', 'focusmrp', 'mrpamount', 'maxretailprice', 'listprice', 'markedprice', 'itemmrp'],
+    { excludeCols: claimed }
+  );
+  if (mrpCol === -1) {
+    for (let i = 0; i < headers.length; i++) {
+      if (claimed.has(i)) continue;
+      const nh = normHeader(headers[i]);
+      if (
+        nh.includes('price') &&
+        !nh.includes('cost') &&
+        !nh.includes('purchase') &&
+        !nh.includes('offer') &&
+        !nh.includes('special') &&
+        !nh.includes('sale') &&
+        !nh.includes('selling') &&
+        !nh.includes('net')
+      ) {
+        mrpCol = i;
+        break;
+      }
+    }
+  }
+  if (mrpCol !== -1) claimed.add(mrpCol);
+
+  // Resolve Offer column cleanly (exact/offer keywords first, generic remarks/details only as last fallback)
+  let offerCol = findColIdx(
+    [
+      'offer', 'focusoffer', 'scheme', 'consumeroffer', 'focusscheme',
+      'promotion', 'deal', 'promo', 'offerdesc', 'offerdescription',
+      'schemedetails', 'offerdetails', 'originaloffer', 'originalscheme',
+      'promoofer', 'promotionaloffer', 'dealoffer', 'offers', 'schemes',
+      'offertext', 'discountoffer', 'slab'
+    ],
+    { excludeCols: claimed }
+  );
+  if (offerCol === -1) {
+    offerCol = findColIdx(['remarks', 'details', 'plan'], { excludeCols: claimed });
+  }
+  if (offerCol !== -1) claimed.add(offerCol);
+
+  const brandCol = findColIdx(
+    ['brand', 'company', 'mfg', 'manufacturer'],
+    { excludeCols: claimed }
+  );
+  if (brandCol !== -1) claimed.add(brandCol);
+
+  const discountCol = findColIdx(
+    ['discount', 'disc', 'discpercent', 'discountpercent', 'discountpct'],
+    { excludeCols: claimed }
+  );
 
   const detectedColumns = {
     codeColHeader: codeCol !== -1 ? headers[codeCol] : undefined,
     nameColHeader: nameCol !== -1 ? headers[nameCol] : undefined,
     categoryColHeader: categoryCol !== -1 ? headers[categoryCol] : undefined,
     mrpColHeader: mrpCol !== -1 ? headers[mrpCol] : undefined,
-    offerColHeader: offerCol !== -1 ? headers[offerCol] : undefined
+    offerColHeader: offerCol !== -1 ? headers[offerCol] : undefined,
+    specialPriceColHeader: specialPriceCol !== -1 ? headers[specialPriceCol] : undefined
   };
 
   const items: FocusProductItem[] = [];
@@ -298,14 +342,12 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
     const row = rawMatrix[r];
     if (!row) continue;
 
-    // Check if row has any non-empty cells
-    const hasData = row.some(cell => cell !== null && cell !== undefined && String(cell).trim() !== '');
+    const hasData = row.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== '');
     if (!hasData) continue;
 
     totalDataRowsScanned++;
     const rowNumber = r + 1;
 
-    // Extract CODE as strict TEXT and normalize to 9 digits with leading zeros
     const rawCodeVal = codeCol !== -1 ? row[codeCol] : row[0];
     const rawNameVal = nameCol !== -1 ? row[nameCol] : row[1];
     const rawCategoryVal = categoryCol !== -1 ? row[categoryCol] : undefined;
@@ -318,7 +360,6 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
     const codeStr = normalizeFocusCode(rawCodeVal);
     const nameStr = rawNameVal !== null && rawNameVal !== undefined ? String(rawNameVal).trim() : '';
 
-    // Check if it is a summary footer row (e.g. "Total", "Grand Total", "Count")
     const lowerCode = codeStr.toLowerCase();
     const lowerName = nameStr.toLowerCase();
     if (
@@ -328,7 +369,6 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
       continue;
     }
 
-    // Validation checks
     if (!codeStr) {
       invalidRows.push({
         rowNumber,
@@ -339,14 +379,12 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
       continue;
     }
 
-    // Track duplicate normalized codes
     const prevCount = seenCodes.get(codeStr) || 0;
     seenCodes.set(codeStr, prevCount + 1);
     if (prevCount === 1) {
       duplicateCodesList.push(codeStr);
     }
 
-    // Retain all raw row data
     const rawRowData: Record<string, any> = {};
     headers.forEach((h, idx) => {
       const val = row[idx];
@@ -358,15 +396,13 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
     const categoryStr = rawCategoryVal !== undefined && rawCategoryVal !== null ? String(rawCategoryVal).trim() : undefined;
     const brandStr = rawBrandVal !== undefined && rawBrandVal !== null ? String(rawBrandVal).trim() : undefined;
     const mrp = parseFocusNumber(rawMrpVal);
-    
-    // Import OFFER verbatim as provided in Excel (B1G1, 20% OFF, 46/- RS OFF, etc.)
     const offerStr = rawOfferVal !== undefined && rawOfferVal !== null ? String(rawOfferVal).trim() : undefined;
     const specialPrice = parseFocusNumber(rawSpecialPriceVal);
     const discountVal = rawDiscountVal !== undefined && rawDiscountVal !== null ? String(rawDiscountVal).trim() : undefined;
 
     const item: FocusProductItem = {
       id: `focus_item_${r}_${codeStr}_${Date.now().toString(36)}`,
-      code: codeStr, // 9-digit normalized text
+      code: codeStr,
       bansalCode: codeStr,
       name: nameStr || `Focus Item ${items.length + 1}`,
       itemName: nameStr || `Focus Item ${items.length + 1}`,
@@ -374,7 +410,7 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
       brand: brandStr,
       mrp,
       focusMrp: mrp,
-      focusOffer: offerStr, // Stored and displayed as provided
+      focusOffer: offerStr,
       offerText: offerStr,
       specialPrice,
       discount: discountVal,
@@ -393,18 +429,97 @@ export async function parseFocusFile(file: File): Promise<FocusParsedFileResult>
     invalidRows
   };
 
-  const detectedType = detectFocusType(fileName, detectedSheetName);
-  const { monthKey, monthDisplay } = detectMonthFromText(`${fileName} ${detectedSheetName}`);
+  const detectedType = detectFocusType(fileName, sheetName);
+  const { monthKey, monthDisplay } = detectMonthFromText(`${fileName} ${sheetName}`);
 
   return {
     detectedType,
     detectedMonthKey: monthKey,
     detectedMonthDisplay: monthDisplay,
-    detectedSheetName,
+    detectedSheetName: sheetName,
     headers,
     detectedColumns,
     items,
     validation,
     totalRows: items.length
   };
+}
+
+/**
+ * Parses a Focus Excel or CSV file.
+ * Prioritizes visible 'PRINT' / Focus-header worksheets for both CORE and NON-CORE Focus files.
+ */
+export async function parseFocusFile(file: File): Promise<FocusParsedFileResult> {
+  const fileName = file.name;
+  const isCsv = fileName.toLowerCase().endsWith('.csv');
+
+  let rawMatrix: any[][] = [];
+  let detectedSheetName = 'Default';
+
+  if (isCsv) {
+    const text = await file.text();
+    const parsed = Papa.parse(text, { skipEmptyLines: false });
+    rawMatrix = parsed.data as any[][];
+    detectedSheetName = 'CSV Data';
+  } else {
+    const arrayBuffer = await file.arrayBuffer();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(arrayBuffer);
+
+    const allSheets: ExcelJS.Worksheet[] = [];
+    workbook.eachSheet((sheet) => {
+      if (sheet.rowCount > 0) allSheets.push(sheet);
+    });
+
+    if (allSheets.length === 0) {
+      throw new Error('No readable worksheet found in the uploaded Focus Excel file.');
+    }
+
+    const visibleSheets = allSheets.filter((s) => !s.state || s.state === 'visible');
+    const candidateSheets = visibleSheets.length > 0 ? visibleSheets : allSheets;
+
+    // Score every candidate sheet by actual Focus column headers + sheet-name preference
+    let bestSheet: ExcelJS.Worksheet | undefined;
+    let bestMatrix: any[][] = [];
+    let bestTotalScore = -1;
+
+    for (const sheet of candidateSheets) {
+      const matrix = extractExcelSheetMatrix(sheet);
+      if (matrix.length === 0) continue;
+
+      const { maxScore } = findBestHeaderRowIndex(matrix);
+      const cleanName = sheet.name.trim().toLowerCase();
+      let nameBonus = 0;
+      if (cleanName === 'print') nameBonus = 25;
+      else if (
+        cleanName.includes('non core') ||
+        cleanName.includes('non-core') ||
+        cleanName.includes('noncore') ||
+        cleanName.includes('focus') ||
+        cleanName.includes('offer')
+      ) {
+        nameBonus = 10;
+      }
+
+      const totalScore = maxScore + nameBonus;
+      if (totalScore > bestTotalScore) {
+        bestTotalScore = totalScore;
+        bestSheet = sheet;
+        bestMatrix = matrix;
+      }
+    }
+
+    if (!bestSheet) {
+      throw new Error('No readable worksheet found in the uploaded Focus Excel file.');
+    }
+
+    detectedSheetName = bestSheet.name;
+    rawMatrix = bestMatrix;
+  }
+
+  return extractFocusFromMatrix({
+    rawMatrix,
+    fileName,
+    sheetName: detectedSheetName
+  });
 }

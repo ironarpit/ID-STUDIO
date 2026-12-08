@@ -1,7 +1,7 @@
 import { Product, StockReportMeta, ScanHistoryItem, AuditSession, AuditProductResult, FocusMaster, PhysicalFocusCheckSession, BarcodeMasterItem, BarcodeMasterStatus, NearExpiryBatch, NearExpiryItem, BarcodeOverride, StockVariation, PurchaseResponsibilityMeta, PurchaseResponsibilityRecord } from '../types';
 
 export const DB_NAME = 'BSMIQOfflineOnlyDB_v1';
-export const DB_VERSION = 16;
+export const DB_VERSION = 18;
 export const IDB_BLOCKED_EVENT = 'bsm_idb_upgrade_blocked';
 export const IDB_VERSIONCHANGE_EVENT = 'bsm_idb_versionchange';
 export const BLOCKED_UPGRADE_MESSAGE =
@@ -22,6 +22,9 @@ export const STORE_BARCODE_OVERRIDES = 'barcode_overrides';
 export const STORE_STOCK_VARIATIONS = 'stock_variations';
 export const STORE_PURCHASE_MASTER = 'purchase_responsibility_master';
 export const STORE_PURCHASE_RECORDS = 'purchase_responsibility_records';
+export const STORE_CUSTOMERS = 'customers';
+export const STORE_CUSTOMER_ACTIVITY = 'customer_activity';
+export const STORE_CUSTOMER_CAMPAIGNS = 'customer_campaigns';
 
 let cachedDBPromise: Promise<IDBDatabase> | null = null;
 const activeConnections = new Set<IDBDatabase>();
@@ -45,10 +48,15 @@ export function closeCachedDBConnection(): void {
   closeAllActiveConnections();
 }
 
-function ensureIndexIfAbsent(store: IDBObjectStore | null | undefined, indexName: string, keyPath: string): void {
+function ensureIndexIfAbsent(
+  store: IDBObjectStore | null | undefined,
+  indexName: string,
+  keyPath: string,
+  unique: boolean = false
+): void {
   if (!store) return;
   if (!store.indexNames.contains(indexName)) {
-    store.createIndex(indexName, keyPath, { unique: false });
+    store.createIndex(indexName, keyPath, { unique });
   }
 }
 
@@ -124,6 +132,40 @@ export function ensureObjectStoresAndIndexes(db: IDBDatabase, transaction: IDBTr
     purchaseRecordsStore = transaction.objectStore(STORE_PURCHASE_RECORDS);
   }
   ensureIndexIfAbsent(purchaseRecordsStore, 'bansalCode', 'bansalCode');
+
+  // Customer IQ stores (v17): create only if absent, preserve all existing records
+  let customersStore: IDBObjectStore | null = null;
+  if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) {
+    customersStore = db.createObjectStore(STORE_CUSTOMERS, { keyPath: 'id' });
+  } else if (transaction) {
+    customersStore = transaction.objectStore(STORE_CUSTOMERS);
+  }
+  ensureIndexIfAbsent(customersStore, 'normalizedMobile', 'normalizedMobile', true);
+  ensureIndexIfAbsent(customersStore, 'status', 'status');
+  ensureIndexIfAbsent(customersStore, 'whatsappConsent', 'whatsappConsent');
+  ensureIndexIfAbsent(customersStore, 'registrationDate', 'registrationDate');
+  ensureIndexIfAbsent(customersStore, 'createdAt', 'createdAt');
+
+  let customerActivityStore: IDBObjectStore | null = null;
+  if (!db.objectStoreNames.contains(STORE_CUSTOMER_ACTIVITY)) {
+    customerActivityStore = db.createObjectStore(STORE_CUSTOMER_ACTIVITY, { keyPath: 'id' });
+  } else if (transaction) {
+    customerActivityStore = transaction.objectStore(STORE_CUSTOMER_ACTIVITY);
+  }
+  ensureIndexIfAbsent(customerActivityStore, 'customerId', 'customerId');
+  ensureIndexIfAbsent(customerActivityStore, 'normalizedMobile', 'normalizedMobile');
+  ensureIndexIfAbsent(customerActivityStore, 'timestamp', 'timestamp');
+
+  // Customer IQ WhatsApp Campaigns store (v18): create only if absent, preserve all existing records
+  let campaignsStore: IDBObjectStore | null = null;
+  if (!db.objectStoreNames.contains(STORE_CUSTOMER_CAMPAIGNS)) {
+    campaignsStore = db.createObjectStore(STORE_CUSTOMER_CAMPAIGNS, { keyPath: 'id' });
+  } else if (transaction) {
+    campaignsStore = transaction.objectStore(STORE_CUSTOMER_CAMPAIGNS);
+  }
+  ensureIndexIfAbsent(campaignsStore, 'createdAt', 'createdAt');
+  ensureIndexIfAbsent(campaignsStore, 'status', 'status');
+  ensureIndexIfAbsent(campaignsStore, 'updatedAt', 'updatedAt');
 }
 
 export function openDB(): Promise<IDBDatabase> {

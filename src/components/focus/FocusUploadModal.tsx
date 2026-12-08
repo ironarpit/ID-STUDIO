@@ -4,6 +4,7 @@ import {
   Calendar, 
   ArrowRight,
   Info,
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   RotateCcw,
@@ -322,18 +323,42 @@ export const FocusUploadModal: React.FC<FocusUploadModalProps> = ({
       {/* STEP 3: REVIEW & VALIDATION MATRIX */}
       {parsedResult && !savedMaster && !isSaving && val && (
         <div className="space-y-2">
-          {/* Header Details */}
-          <div className="px-2.5 py-1 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1 min-w-0">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span className="font-bold text-slate-900 dark:text-white truncate">
-                Sheet: <span className="text-indigo-600 dark:text-indigo-400 font-mono">{parsedResult.detectedSheetName}</span>
+          {/* Header Details & Mapped Columns */}
+          <div className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg space-y-1 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="font-bold text-slate-900 dark:text-white truncate">
+                  Sheet: <span className="text-indigo-600 dark:text-indigo-400 font-mono">{parsedResult.detectedSheetName}</span>
+                </span>
+              </div>
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 font-bold shrink-0">
+                {selectedMonth.slice(0, 3)} {selectedYear}
               </span>
             </div>
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 font-bold shrink-0">
-              {selectedMonth.slice(0, 3)} {selectedYear}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-600 dark:text-slate-400 font-mono">
+              <span>CODE: <strong className="text-slate-800 dark:text-slate-200">{parsedResult.detectedColumns.codeColHeader || 'Missing'}</strong></span>
+              <span>•</span>
+              <span>MRP: <strong className="text-slate-800 dark:text-slate-200">{parsedResult.detectedColumns.mrpColHeader || 'Missing'}</strong></span>
+              <span>•</span>
+              <span>OFFER: <strong className={parsedResult.detectedColumns.offerColHeader ? 'text-slate-800 dark:text-slate-200' : 'text-amber-700 dark:text-amber-300'}>{parsedResult.detectedColumns.offerColHeader || 'Missing'}</strong></span>
+              {parsedResult.detectedColumns.specialPriceColHeader && (
+                <>
+                  <span>•</span>
+                  <span>SP: <strong className="text-slate-800 dark:text-slate-200">{parsedResult.detectedColumns.specialPriceColHeader}</strong></span>
+                </>
+              )}
+            </div>
           </div>
+
+          {!parsedResult.detectedColumns.offerColHeader && !parsedResult.detectedColumns.specialPriceColHeader && (
+            <div className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 flex items-start gap-1.5 text-[11px]">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                No Offer / Scheme column header was detected in sheet <strong>{parsedResult.detectedSheetName}</strong>. Expected SP cannot be calculated automatically without an OFFER or SP column.
+              </span>
+            </div>
+          )}
 
           {/* Validation Summary Matrix - 4 in a row */}
           <div className="grid grid-cols-4 gap-1 text-center">

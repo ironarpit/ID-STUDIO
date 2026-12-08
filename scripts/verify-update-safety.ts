@@ -32,6 +32,9 @@ const REQUIRED_IDB_STORES = [
   'stock_variations',
   'purchase_responsibility_master',
   'purchase_responsibility_records',
+  'customers',
+  'customer_activity',
+  'customer_campaigns',
 ];
 
 const REQUIRED_ANDROID_SECRETS = [
@@ -53,8 +56,8 @@ export function verifyIndexedDbSafetyContent(source: string): void {
   if (!/export\s+const\s+DB_NAME\s*=\s*['"]BSMIQOfflineOnlyDB_v1['"]/.test(source)) {
     throw new Error("IndexedDB DB_NAME must remain 'BSMIQOfflineOnlyDB_v1'.");
   }
-  if (!/export\s+const\s+DB_VERSION\s*=\s*16\s*;/.test(source)) {
-    throw new Error('IndexedDB DB_VERSION must remain 16 unless an explicit tested non-destructive migration is approved.');
+  if (!/export\s+const\s+DB_VERSION\s*=\s*18\s*;/.test(source)) {
+    throw new Error('IndexedDB DB_VERSION must remain 18 unless an explicit tested non-destructive migration is approved.');
   }
 
   for (const storeName of REQUIRED_IDB_STORES) {
@@ -196,7 +199,7 @@ export function verifyUpdateSafety(options: VerifyOptions = {}): VerifyResult {
     }
   };
 
-  runCheck('IndexedDB identity & non-destructive schema (BSMIQOfflineOnlyDB_v1, v16)', () => {
+  runCheck('IndexedDB identity & non-destructive schema (BSMIQOfflineOnlyDB_v1, v18)', () => {
     const idb = readText(rootDir, 'src/utils/indexedDB.ts');
     verifyIndexedDbSafetyContent(idb);
   });

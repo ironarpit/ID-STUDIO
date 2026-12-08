@@ -52,7 +52,13 @@ export const VIEW_TITLES: Record<AnalyticsViewType, string> = {
   focus_flagged_issues: 'Flagged Follow-Up',
   focus_history: 'Check History & Reports',
   stock_variations: 'Stock Variations',
-  near_expiry: 'Near Expiry Hub'
+  near_expiry: 'Near Expiry Hub',
+  customer_quick_entry: 'Quick Entry',
+  customer_dashboard: 'Connect IQ Dashboard',
+  customer_register: 'Register Customer',
+  customer_list: 'All Customers',
+  customer_import_export: 'Customer Import & Export',
+  customer_campaigns: 'WhatsApp Campaigns'
 };
 
 export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
@@ -69,7 +75,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
     return null;
   }
 
-  const isRootView = currentView === 'bsmiq_home' || currentView === 'dashboard' || currentView === 'floor_audit' || currentView === 'focus_home';
+  const isRootView = currentView === 'bsmiq_home' || currentView === 'dashboard' || currentView === 'floor_audit' || currentView === 'focus_home' || currentView === 'customer_quick_entry';
   const showBackButton = (canGoBack || !isRootView) && onGoBack;
 
   // On mobile: if root screen without back navigation, hide entirely to maximize space
@@ -126,11 +132,29 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
 
         {/* Home / Hub Root crumb */}
         <button
-          onClick={() => onSelectView(appMode === 'floor_iq' ? 'floor_audit' : 'dashboard')}
+          onClick={() =>
+            onSelectView(
+              appMode === 'floor_iq'
+                ? 'floor_audit'
+                : appMode === 'focus_iq'
+                ? 'focus_home'
+                : appMode === 'customer_iq'
+                ? 'customer_quick_entry'
+                : 'dashboard'
+            )
+          }
           className="flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors font-medium shrink-0 cursor-pointer"
         >
           <Home className="w-3.5 h-3.5" />
-          <span>{appMode === 'floor_iq' ? 'Floor Hub' : 'Home'}</span>
+          <span>
+            {appMode === 'floor_iq'
+              ? 'Floor Hub'
+              : appMode === 'focus_iq'
+              ? 'Focus Hub'
+              : appMode === 'customer_iq'
+              ? 'Connect IQ'
+              : 'Home'}
+          </span>
         </button>
 
         {/* Store Name crumb */}

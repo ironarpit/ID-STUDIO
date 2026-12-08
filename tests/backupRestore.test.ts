@@ -276,11 +276,11 @@ test('localStorage allowlist captures app preferences and excludes tokens/passwo
   assert.equal(collected.user_password, undefined);
 });
 
-test('backs up and restores all 15 existing object stores (including out-of-line keys, Blobs, & empty stores) plus localStorage', async () => {
+test('backs up and restores all 18 existing object stores (including out-of-line keys, Blobs, & empty stores) plus localStorage', async () => {
   const sourceIdb = new IDBFactory();
   const sourceDb = await openTestDB(sourceIdb, DB_VERSION);
 
-  assert.equal(sourceDb.objectStoreNames.length, 15);
+  assert.equal(sourceDb.objectStoreNames.length, 18);
 
   await putRecord(sourceDb, 'products', { id: 'p1', barcode: '8901234567890', name: 'Basmati Rice 5KG', stock: 18 });
   await putRecord(sourceDb, 'meta', { fileName: 'REG-STAT.xlsx', uploadedAt: '2026-04-10T09:00:00Z' }, 'store_1');
@@ -316,7 +316,7 @@ test('backs up and restores all 15 existing object stores (including out-of-line
   });
 
   assert.equal(exportRes.saved, true);
-  assert.equal(exportRes.manifest.stores.length, 15);
+  assert.equal(exportRes.manifest.stores.length, 18);
   assert.equal(exportRes.manifest.totalRecords, 14);
   assert.equal(exportRes.manifest.localStorageCount, 3);
   sourceDb.close();
@@ -339,7 +339,7 @@ test('backs up and restores all 15 existing object stores (including out-of-line
   assert.equal(restoreRes.verified, true);
   assert.equal(restoreRes.indexedDbVerified, true);
   assert.equal(restoreRes.localStorageVerified, true);
-  assert.equal(restoreRes.restoredStoresCount, 15);
+  assert.equal(restoreRes.restoredStoresCount, 18);
   assert.equal(restoreRes.totalRestoredRecords, 14);
   assert.equal(restoreRes.restoredLocalStorageCount, 3);
   assert.equal(recoveryStore.getBytes(), null); // cleaned up after verified completion
@@ -410,7 +410,7 @@ test('store protection rejects backups missing local stores by default and NEVER
     recoveryStore,
     missingStoreStrategy: 'preserve_missing',
   });
-  assert.equal(res.preservedMissingStoresCount, 14);
+  assert.equal(res.preservedMissingStoresCount, 17);
   const afterProducts = await getAllEntries(liveDb, 'products');
   const afterBatches = await getAllEntries(liveDb, 'near_expiry_batches');
   assert.equal((afterProducts[0].value as any).id, 'new_p');
@@ -623,7 +623,7 @@ test('dynamically discovers and restores a 16th future object store without hard
   });
   db1.close();
 
-  assert.equal(exportRes.manifest.stores.length, 16);
+  assert.equal(exportRes.manifest.stores.length, 19);
 
   const idb2 = new IDBFactory();
   const db2 = await openTestDB(idb2, DB_VERSION + 1, futureUpgrade);
@@ -699,7 +699,7 @@ test('rejects corrupted, tampered, wrong-app, or future-version archives BEFORE 
   sourceDb.close();
 });
 
-test('handles large dataset (6,500 records across full 15-store schema) and cross-platform Android <-> Electron restore', async () => {
+test('handles large dataset (6,500 records across full 18-store schema) and cross-platform Android <-> Electron restore', async () => {
   const sourceIdb = new IDBFactory();
   const sourceDb = await openTestDB(sourceIdb, DB_VERSION);
 
@@ -737,7 +737,7 @@ test('handles large dataset (6,500 records across full 15-store schema) and cros
 
   assert.equal(exportRes.manifest.format, BACKUP_FORMAT_ID);
   assert.equal(exportRes.manifest.appId, BACKUP_APP_ID);
-  assert.equal(exportRes.manifest.stores.length, 15);
+  assert.equal(exportRes.manifest.stores.length, 18);
   assert.equal(exportRes.manifest.totalRecords, 6500);
 
   const windowsIdb = new IDBFactory();

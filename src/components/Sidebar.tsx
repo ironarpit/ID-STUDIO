@@ -37,7 +37,11 @@ import {
   Tag,
   Home,
   ArrowLeft,
-  Calendar
+  Calendar,
+  Users,
+  UserPlus,
+  ArrowUpDown,
+  MessageSquare
 } from 'lucide-react';
 import { AnalyticsViewType, AppMode, StockReportMeta } from '../types';
 import { RetailDashboardSummary } from '../utils/analytics';
@@ -67,6 +71,8 @@ interface SidebarProps {
   nonCoreOfferMismatchCount?: number;
   coreCheckStatus?: 'in_progress' | 'completed' | 'none';
   nonCoreCheckStatus?: 'in_progress' | 'completed' | 'none';
+  customerTotalCount?: number;
+  activeCampaignsCount?: number;
 }
 
 interface NavGroup {
@@ -101,7 +107,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   coreOfferMismatchCount = 0,
   nonCoreOfferMismatchCount = 0,
   coreCheckStatus = 'none',
-  nonCoreCheckStatus = 'none'
+  nonCoreCheckStatus = 'none',
+  customerTotalCount = 0,
+  activeCampaignsCount = 0
 }) => {
   // PWA Install Prompt State
   const isNativeAndroid = isAndroidNative();
@@ -198,7 +206,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     currentView === 'flagged_followup' ||
     currentView === 'near_expiry';
 
-  const isStockView = !isHomeView && !isFocusView && !isFloorView;
+  const isCustomerView =
+    currentView === 'customer_quick_entry' ||
+    currentView === 'customer_dashboard' ||
+    currentView === 'customer_register' ||
+    currentView === 'customer_list' ||
+    currentView === 'customer_import_export' ||
+    currentView === 'customer_campaigns';
+
+  const isStockView = !isHomeView && !isFocusView && !isFloorView && !isCustomerView;
 
   // Stock IQ Navigation Groups
   const stockIqGroups: NavGroup[] = [
@@ -383,7 +399,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   ];
 
-  const activeGroups = isFocusView ? focusIqGroups : isFloorView ? floorIqGroups : stockIqGroups;
+  const customerIqGroups: NavGroup[] = [
+    {
+      groupName: 'CONNECT IQ',
+      items: [
+        {
+          id: 'customer_quick_entry',
+          label: 'Quick Entry (POS)',
+          icon: Zap,
+          activeBg: 'bg-violet-600 text-white shadow-xs',
+        },
+        {
+          id: 'customer_dashboard',
+          label: 'Customer Dashboard',
+          icon: LayoutDashboard,
+          activeBg: 'bg-violet-600 text-white shadow-xs',
+        },
+        {
+          id: 'customer_register',
+          label: 'Register Customer',
+          icon: UserPlus,
+          activeBg: 'bg-violet-600 text-white shadow-xs',
+        },
+        {
+          id: 'customer_list',
+          label: 'All Customers',
+          icon: Users,
+          badge: customerTotalCount > 0 ? customerTotalCount : null,
+          activeBg: 'bg-violet-600 text-white shadow-xs',
+        },
+        {
+          id: 'customer_campaigns',
+          label: 'WhatsApp Campaigns',
+          icon: MessageSquare,
+          badge: activeCampaignsCount > 0 ? activeCampaignsCount : null,
+          badgeColor: 'bg-violet-600 text-white',
+          activeBg: 'bg-violet-600 text-white shadow-xs',
+        },
+        {
+          id: 'customer_import_export',
+          label: 'Import & Export',
+          icon: ArrowUpDown,
+          activeBg: 'bg-violet-600 text-white shadow-xs',
+        },
+      ],
+    },
+  ];
+
+  const activeGroups = isCustomerView
+    ? customerIqGroups
+    : isFocusView
+    ? focusIqGroups
+    : isFloorView
+    ? floorIqGroups
+    : stockIqGroups;
 
   if (isHomeView) {
     return null;

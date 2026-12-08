@@ -638,7 +638,7 @@ export const FocusOfferMismatchView: React.FC<FocusOfferMismatchViewProps> = ({
                   }`}>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Current MRP</span>
                     <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      ₹{item.currentMrp}
+                      {isNotMatched ? '—' : `₹${item.currentMrp}`}
                     </span>
                   </div>
 
@@ -648,7 +648,11 @@ export const FocusOfferMismatchView: React.FC<FocusOfferMismatchViewProps> = ({
                       Expected SP
                     </span>
                     <span className="text-xs sm:text-sm font-black text-indigo-700 dark:text-indigo-300">
-                      {item.expectedRetail !== null ? `₹${item.expectedRetail}` : 'Manual'}
+                      {item.expectedRetail !== null
+                        ? `₹${item.expectedRetail}`
+                        : isManual
+                          ? 'Manual'
+                          : '—'}
                     </span>
                   </div>
 
@@ -662,7 +666,7 @@ export const FocusOfferMismatchView: React.FC<FocusOfferMismatchViewProps> = ({
                     <span className={`text-xs sm:text-sm font-black ${
                       isMismatch ? 'text-rose-700 dark:text-rose-300' : 'text-slate-900 dark:text-white'
                     }`}>
-                      ₹{item.currentRetail}
+                      {isNotMatched ? '—' : `₹${item.currentRetail}`}
                     </span>
                   </div>
 
@@ -694,7 +698,7 @@ export const FocusOfferMismatchView: React.FC<FocusOfferMismatchViewProps> = ({
                   }`}>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Cost</span>
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      ₹{item.costPrice}
+                      {isNotMatched ? '—' : `₹${item.costPrice}`}
                     </span>
                   </div>
 
@@ -702,7 +706,7 @@ export const FocusOfferMismatchView: React.FC<FocusOfferMismatchViewProps> = ({
                   <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Stock</span>
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      {item.stockQty}
+                      {isNotMatched ? '—' : item.stockQty}
                     </span>
                   </div>
 
@@ -710,7 +714,7 @@ export const FocusOfferMismatchView: React.FC<FocusOfferMismatchViewProps> = ({
                   <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Sales</span>
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      {item.salesQty}
+                      {isNotMatched ? '—' : item.salesQty}
                     </span>
                   </div>
                 </div>

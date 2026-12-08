@@ -78,7 +78,7 @@ export interface ComputedProductAnalytics {
   healthStatus: 'healthy' | 'watch' | 'critical';
 }
 
-export type AppMode = 'stock_iq' | 'floor_iq' | 'focus_iq';
+export type AppMode = 'stock_iq' | 'floor_iq' | 'focus_iq' | 'customer_iq';
 
 export type AnalyticsViewType =
   | 'bsmiq_home'
@@ -118,7 +118,13 @@ export type AnalyticsViewType =
   | 'non_core_focus_check'
   | 'focus_flagged_issues'
   | 'focus_history'
-  | 'stock_variations';
+  | 'stock_variations'
+  | 'customer_dashboard'
+  | 'customer_quick_entry'
+  | 'customer_register'
+  | 'customer_list'
+  | 'customer_import_export'
+  | 'customer_campaigns';
 
 export interface ColumnMapping {
   barcode: string;
@@ -1035,3 +1041,181 @@ export interface PurchaseColumnMapping {
   purchaseName: string;
   phone: string;
 }
+
+// ==================================================
+// CUSTOMER IQ MODULE TYPES
+// ==================================================
+
+export type CustomerStatus = 'active' | 'inactive';
+export type WhatsAppConsentStatus = 'yes' | 'no' | 'unknown';
+export type WhatsAppChannelStatus = 'unknown' | 'following' | 'not_following';
+export type WhatsAppGroupStatus = 'unknown' | 'joined' | 'not_joined';
+
+export interface CustomerRecord {
+  id: string;
+  name: string;
+  mobileRaw: string;
+  normalizedMobile: string; // Canonical 10-digit Indian mobile (unique index)
+  displayMobile: string;    // Formatted '+91 XXXXX XXXXX'
+  status: CustomerStatus;
+  registrationDate: string; // ISO datetime string (immutable once registered)
+  registrationSource: string;
+  whatsappConsent: WhatsAppConsentStatus;
+  consentDate: string | null;
+  consentSource: string;
+  whatsappChannelStatus: WhatsAppChannelStatus;
+  whatsappGroupStatus: WhatsAppGroupStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CustomerActivityAction =
+  | 'registered'
+  | 'edited'
+  | 'consent_updated'
+  | 'whatsapp_status_updated'
+  | 'status_changed'
+  | 'imported';
+
+export interface CustomerActivityEntry {
+  id: string;
+  customerId: string;
+  normalizedMobile: string;
+  action: CustomerActivityAction;
+  summary: string;
+  timestamp: string;
+  details?: Record<string, any>;
+}
+
+export interface CustomerDashboardStats {
+  totalCustomers: number;
+  activeCustomers: number;
+  inactiveCustomers: number;
+  newTodayCount: number;
+  newThisMonthCount: number;
+  whatsappConsentCount: number;
+  channelFollowingCount: number;
+  groupJoinedCount: number;
+}
+
+export type CustomerImportRowStatus =
+  | 'new'
+  | 'existing_same'
+  | 'in_file_duplicate'
+  | 'conflict'
+  | 'invalid';
+
+export type CustomerImportConflictResolution = 'skip' | 'update_existing';
+
+export interface CustomerImportCandidate {
+  rowNumber: number;
+  id?: string;
+  name: string;
+  mobileRaw: string;
+  normalizedMobile: string;
+  displayMobile: string;
+  status: CustomerStatus;
+  registrationDate: string;
+  registrationSource: string;
+  whatsappConsent: WhatsAppConsentStatus;
+  consentDate: string | null;
+  consentSource: string;
+  whatsappChannelStatus: WhatsAppChannelStatus;
+  whatsappGroupStatus: WhatsAppGroupStatus;
+  notes?: string;
+}
+
+export interface CustomerImportPreviewItem {
+  rowKey: string;
+  rowNumber: number;
+  rowStatus: CustomerImportRowStatus;
+  reason: string;
+  candidate?: CustomerImportCandidate;
+  existingCustomer?: CustomerRecord;
+  conflictFields?: string[];
+  rawInput?: Record<string, any>;
+}
+
+export interface CustomerImportPreview {
+  fileName: string;
+  fileType: 'json' | 'csv';
+  totalRecordsInFile: number;
+  newCustomersCount: number;
+  existingCustomersCount: number;
+  duplicateRecordsInFileCount: number;
+  conflictsCount: number;
+  invalidRecordsCount: number;
+  items: CustomerImportPreviewItem[];
+}
+
+export interface CustomerImportResult {
+  added: number;
+  updated: number;
+  skipped: number;
+  errors: number;
+  errorDetails: Array<{ rowNumber: number; reason: string }>;
+}
+
+// ==================================================
+// CUSTOMER IQ — WHATSAPP CAMPAIGN MANAGER TYPES
+// ==================================================
+
+export type CampaignStatus = 'draft' | 'in_progress' | 'paused' | 'completed';
+
+export type CampaignRecipientStatus =
+  | 'pending'
+  | 'opened'
+  | 'sent'
+  | 'skipped'
+  | 'failed';
+
+export interface CampaignRecipient {
+  customerId: string;
+  customerName: string;
+  normalizedMobile: string;
+  displayMobile: string;
+  whatsappUrl: string;
+  personalizedMessage: string;
+  status: CampaignRecipientStatus;
+  consentVerifiedAt?: string;
+  openedAt?: string | null;
+  sentConfirmedAt?: string | null;
+  skippedAt?: string | null;
+  failedAt?: string | null;
+  errorReason?: string;
+}
+
+export interface WhatsAppCampaignRecord {
+  id: string;
+  name: string;
+  messageTemplate: string;
+  createdAt: string;
+  startedAt: string | null;
+  updatedAt: string;
+  completedAt: string | null;
+  status: CampaignStatus;
+  selectedCustomerIds: string[];
+  excludedNoConsentCount: number;
+  recipients: CampaignRecipient[];
+  currentIndex: number;
+}
+
+export interface CampaignSummaryMetrics {
+  totalRecipients: number;
+  pendingUnopenedCount: number;
+  awaitingConfirmationCount: number;
+  openedCount: number;
+  confirmedSentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  pendingTotalCount: number;
+}
+
+export interface CampaignManagerDashboardStats {
+  totalCampaigns: number;
+  totalSelectedRecipients: number;
+  totalConfirmedSent: number;
+  totalPendingRecipients: number;
+}
+
