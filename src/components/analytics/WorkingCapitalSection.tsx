@@ -1,20 +1,31 @@
 import React from 'react';
 import { Coins, AlertOctagon, Turtle, PackagePlus, ShieldCheck, ArrowRight } from 'lucide-react';
-import { Product, ComputedProductAnalytics, AnalyticsViewType } from '../../types';
+import { Product, ComputedProductAnalytics, AnalyticsViewType, StockReportMeta } from '../../types';
 import { computeWorkingCapitalSummary } from '../../utils/analytics';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 
 interface WorkingCapitalSectionProps {
   products: Product[];
   analyticsMap: Map<string, ComputedProductAnalytics>;
   onSelectView: (view: AnalyticsViewType) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const WorkingCapitalSection: React.FC<WorkingCapitalSectionProps> = ({
   products,
   analyticsMap,
   onSelectView,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   const cap = React.useMemo(() => {
     return computeWorkingCapitalSummary(products, analyticsMap);
@@ -63,9 +74,46 @@ export const WorkingCapitalSection: React.FC<WorkingCapitalSectionProps> = ({
     }
   ];
 
+  const buildSharePayload = (): StockReportPayload => {
+    const total = Math.max(1, cap.totalInventoryValue || 0);
+    const rows = [
+      { bucket: 'Total Capital in Stock', value: cap.totalInventoryValue || 0, sharePct: 100, notes: 'Complete stock cost valuation' },
+      { bucket: 'Healthy Active Capital', value: cap.healthyStockValue || 0, sharePct: Number((((cap.healthyStockValue || 0) / total) * 100).toFixed(1)), notes: 'Optimally turning stock' },
+      { bucket: 'Dead Stock Capital', value: cap.deadStockValue || 0, sharePct: Number((((cap.deadStockValue || 0) / total) * 100).toFixed(1)), notes: 'Zero sales + active stock' },
+      { bucket: 'Slow Moving Capital', value: cap.slowMovingValue || 0, sharePct: Number((((cap.slowMovingValue || 0) / total) * 100).toFixed(1)), notes: 'Low turnover products' },
+      { bucket: 'Overstock Capital', value: cap.overstockValue || 0, sharePct: Number((((cap.overstockValue || 0) / total) * 100).toFixed(1)), notes: '>60 days stock cover' },
+    ];
+    return {
+      reportId: 'working_capital_breakdown',
+      title: 'Working Capital & Stock Money Breakdown',
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: formatReportPeriodClean(undefined, reportMeta),
+      generatedAt: formatReportTimestamp(),
+      summaryKPIs: [
+        { label: 'Total Stock Capital', value: `₹${Math.round(cap.totalInventoryValue || 0).toLocaleString('en-IN')}` },
+        { label: 'Healthy Active Capital', value: `₹${Math.round(cap.healthyStockValue || 0).toLocaleString('en-IN')}` },
+        { label: 'Dead Stock Capital', value: `₹${Math.round(cap.deadStockValue || 0).toLocaleString('en-IN')}` },
+      ],
+      totalCount: rows.length,
+      sections: [
+        {
+          title: 'Capital Liquidity Breakdown',
+          count: rows.length,
+          columns: [
+            { key: 'bucket', label: 'Capital Bucket', type: 'text', align: 'left', weight: 2 },
+            { key: 'value', label: 'Valuation', type: 'currency', align: 'right', minWidth: 145 },
+            { key: 'sharePct', label: 'Share %', type: 'percent', align: 'right', minWidth: 95 },
+            { key: 'notes', label: 'Description', type: 'text', align: 'left', weight: 2 },
+          ],
+          rows,
+        },
+      ],
+    };
+  };
+
   return (
     <div className={`p-3.5 sm:p-4 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-800'} shadow-xs space-y-3`}>
-      <div className="flex items-center justify-between border-b pb-2 border-slate-100 dark:border-slate-800">
+      <div className="flex items-center justify-between gap-2 border-b pb-2 border-slate-100 dark:border-slate-800">
         <div className="flex items-center gap-1.5 min-w-0">
           <div className="p-1 rounded-md bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 shrink-0">
             <Coins className="w-3.5 h-3.5" />
@@ -79,6 +127,12 @@ export const WorkingCapitalSection: React.FC<WorkingCapitalSectionProps> = ({
             </p>
           </div>
         </div>
+        <ShareReportMenu
+          getPayload={buildSharePayload}
+          disabled={products.length === 0}
+          isDarkMode={isDarkMode}
+          compact
+        />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5">

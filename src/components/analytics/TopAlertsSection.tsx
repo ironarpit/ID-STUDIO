@@ -9,7 +9,14 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import { RetailDashboardSummary } from '../../utils/analytics';
-import { AnalyticsViewType, Product, ComputedProductAnalytics } from '../../types';
+import { AnalyticsViewType, Product, ComputedProductAnalytics, StockReportMeta } from '../../types';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 
 interface TopAlertsSectionProps {
   summary: RetailDashboardSummary;
@@ -17,6 +24,8 @@ interface TopAlertsSectionProps {
   analyticsMap: Map<string, ComputedProductAnalytics>;
   onSelectView: (view: AnalyticsViewType) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const TopAlertsSection: React.FC<TopAlertsSectionProps> = ({
@@ -24,7 +33,9 @@ export const TopAlertsSection: React.FC<TopAlertsSectionProps> = ({
   products,
   analyticsMap,
   onSelectView,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   // Use existing summary counts & analytics data
   const outOfStockCount = summary?.outOfStockCount || 0;
@@ -88,9 +99,42 @@ export const TopAlertsSection: React.FC<TopAlertsSectionProps> = ({
     }
   ];
 
+  const buildSharePayload = (): StockReportPayload => {
+    const rows = alerts.map((a) => ({
+      title: a.title,
+      tag: a.tag,
+      count: a.count,
+      label: a.label,
+      sublabel: a.sublabel,
+    }));
+    return {
+      reportId: 'top_alerts_monitoring',
+      title: 'Top Alerts & Risk Monitoring',
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: formatReportPeriodClean(undefined, reportMeta),
+      generatedAt: formatReportTimestamp(),
+      summaryKPIs: alerts.map((a) => ({ label: a.title, value: a.count.toLocaleString('en-IN') })),
+      totalCount: rows.length,
+      sections: [
+        {
+          title: 'Priority Risk Summary',
+          count: rows.length,
+          columns: [
+            { key: 'title', label: 'Alert Category', type: 'text', align: 'left', weight: 2 },
+            { key: 'tag', label: 'Severity', type: 'badge', align: 'center', minWidth: 110 },
+            { key: 'count', label: 'SKUs', type: 'number', align: 'right', minWidth: 85 },
+            { key: 'label', label: 'Scope', type: 'text', align: 'left', weight: 1.4 },
+            { key: 'sublabel', label: 'Impact', type: 'text', align: 'left', weight: 1.8 },
+          ],
+          rows,
+        },
+      ],
+    };
+  };
+
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between px-0.5">
+      <div className="flex items-center justify-between gap-2 flex-wrap px-0.5">
         <div className="flex items-center gap-2">
           <div className="p-1 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800">
             <ShieldAlert className="w-3.5 h-3.5" />
@@ -105,13 +149,21 @@ export const TopAlertsSection: React.FC<TopAlertsSectionProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={() => onSelectView('replenishment')}
-          className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
-        >
-          <span>View All Replenishments</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <ShareReportMenu
+            getPayload={buildSharePayload}
+            disabled={products.length === 0}
+            isDarkMode={isDarkMode}
+            compact
+          />
+          <button
+            onClick={() => onSelectView('replenishment')}
+            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+          >
+            <span>View All Replenishments</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { Sparkles, ArrowRight } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface AiRecommendationsViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const AiRecommendationsView: React.FC<AiRecommendationsViewProps> = ({
@@ -16,7 +18,9 @@ export const AiRecommendationsView: React.FC<AiRecommendationsViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const recommendationsSummary = React.useMemo(() => {
     let urgentCount = 0;
@@ -80,6 +84,7 @@ export const AiRecommendationsView: React.FC<AiRecommendationsViewProps> = ({
 
       {/* Recommendations Table */}
       <AnalyticsTable
+        reportId="ai_recommendations"
         title="Product-Level AI Action Suggestions"
         description="Prescriptive store-floor advice for stock reordering, shelf placement, and clearance promotions"
         products={products}
@@ -87,6 +92,8 @@ export const AiRecommendationsView: React.FC<AiRecommendationsViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('AI Recommendations Floor Audit', 'general', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
         extraColumns={[
           {
             key: 'aiRecommendation',

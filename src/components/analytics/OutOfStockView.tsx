@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { PackageX, ShoppingCart, TrendingUp, Truck } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface OutOfStockViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const OutOfStockView: React.FC<OutOfStockViewProps> = ({
@@ -16,7 +18,9 @@ export const OutOfStockView: React.FC<OutOfStockViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const outOfStockProducts = React.useMemo(() => {
     const list = products.filter((p) => (p.stock || 0) <= 0);
@@ -92,6 +96,7 @@ export const OutOfStockView: React.FC<OutOfStockViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="out_of_stock"
         title="Out of Stock SKUs Analysis"
         description="Prioritized by Out of Stock items WITH active sales history (highest demand risk first)"
         products={outOfStockProducts}
@@ -99,6 +104,8 @@ export const OutOfStockView: React.FC<OutOfStockViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Out of Stock Floor Audit', 'out_of_stock', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
         extraColumns={[
           {
             key: 'salesPriority',

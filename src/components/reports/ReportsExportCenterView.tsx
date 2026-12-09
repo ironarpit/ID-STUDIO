@@ -20,6 +20,14 @@ import {
   ReportColumn,
   ExportReportOptions
 } from '../../utils/exportEngine';
+import { ShareReportMenu } from '../analytics/ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 import {
   FileText,
   Download,
@@ -118,6 +126,7 @@ interface ReportsExportCenterViewProps {
   products: Product[];
   analyticsMap: Map<string, ComputedProductAnalytics>;
   reportMeta?: StockReportMeta | null;
+  storeName?: string;
   initialReportType?: ReportType;
   onSelectProduct: (product: Product) => void;
   isDarkMode?: boolean;
@@ -127,6 +136,7 @@ export const ReportsExportCenterView: React.FC<ReportsExportCenterViewProps> = (
   products,
   analyticsMap,
   reportMeta,
+  storeName = 'PATAN',
   initialReportType = 'stock',
   onSelectProduct,
   isDarkMode
@@ -727,6 +737,51 @@ export const ReportsExportCenterView: React.FC<ReportsExportCenterViewProps> = (
       columns: reportColumns,
       rows: sortedReportRows,
       reportMeta
+    };
+  };
+
+  const buildSharePayload = (): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName, reportMeta);
+    const cleanPeriod = formatReportPeriodClean(undefined, reportMeta);
+    const cols: StockReportColumn[] = reportColumns.map((rc) => ({
+      key: rc.key,
+      label: rc.header,
+      type:
+        rc.type === 'currency'
+          ? 'currency'
+          : rc.type === 'number'
+          ? 'number'
+          : rc.type === 'percent'
+          ? 'percent'
+          : rc.type === 'code'
+          ? 'code'
+          : rc.align === 'center'
+          ? 'badge'
+          : 'text',
+      align: rc.align || (rc.type === 'number' || rc.type === 'currency' || rc.type === 'percent' ? 'right' : rc.type === 'code' ? 'center' : 'left'),
+      weight: rc.type === 'text' ? Math.max(1.2, (rc.width || 16) / 14) : undefined,
+      minWidth: rc.type === 'currency' ? 120 : rc.type === 'code' ? 115 : rc.type === 'number' ? 85 : undefined,
+    }));
+
+    return {
+      reportId: `report_center_${selectedReport}`,
+      title: reportTitles[selectedReport],
+      storeName: cleanStore,
+      salesPeriod: cleanPeriod,
+      generatedAt: formatReportTimestamp(),
+      activeFilters: appliedFilterPills.filter((p) => !p.startsWith('Search: ')),
+      searchTerm: searchQuery.trim() || undefined,
+      summaryKPIs: kpiSummary,
+      totalCount: sortedReportRows.length,
+      sections: [
+        {
+          title: reportTitles[selectedReport],
+          count: sortedReportRows.length,
+          columns: cols,
+          rows: sortedReportRows,
+          emptyMessage: 'No records match the current report filters.',
+        },
+      ],
     };
   };
 
@@ -1361,20 +1416,19 @@ export const ReportsExportCenterView: React.FC<ReportsExportCenterViewProps> = (
 
           {/* Export Format Buttons */}
           <div className="flex items-center gap-2 flex-wrap">
+            <ShareReportMenu
+              getPayload={buildSharePayload}
+              onDownloadExcel={handleExportExcel}
+              disabled={sortedReportRows.length === 0}
+              isDarkMode={isDarkMode}
+            />
+
             <button
               onClick={handleExportCsv}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 text-xs font-extrabold cursor-pointer transition-all"
             >
               <FileCode className="w-3.5 h-3.5 text-teal-600" />
               <span>Export CSV</span>
-            </button>
-
-            <button
-              onClick={handleExportExcel}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs cursor-pointer transition-all"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Export Excel (.xlsx)</span>
             </button>
 
             <button

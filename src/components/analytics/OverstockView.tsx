@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { PackagePlus, Boxes, Coins, Tag, Clock } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface OverstockViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const OverstockView: React.FC<OverstockViewProps> = ({
@@ -16,7 +18,9 @@ export const OverstockView: React.FC<OverstockViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const overstockProducts = React.useMemo(() => {
     const list = products.filter((p) => {
@@ -109,6 +113,7 @@ export const OverstockView: React.FC<OverstockViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="overstock"
         title="Overstock Analysis & Runway"
         description="Products with stock level exceeding 3 months of estimated sales volume — ranked by highest inventory value"
         products={overstockProducts}
@@ -116,6 +121,8 @@ export const OverstockView: React.FC<OverstockViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Overstock Floor Audit', 'overstock', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
         extraColumns={[
           {
             key: 'monthsOfStock',

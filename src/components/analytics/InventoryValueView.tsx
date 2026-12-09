@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { RetailCharts } from './RetailCharts';
 import { Coins, Tags, Briefcase, Truck } from 'lucide-react';
@@ -15,6 +15,8 @@ interface InventoryValueViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const InventoryValueView: React.FC<InventoryValueViewProps> = ({
@@ -22,7 +24,9 @@ export const InventoryValueView: React.FC<InventoryValueViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const topCategories = React.useMemo(() => {
     return computeCategorySummaries(products, analyticsMap).slice(0, 5);
@@ -127,6 +131,7 @@ export const InventoryValueView: React.FC<InventoryValueViewProps> = ({
 
       {/* Valuation Table */}
       <AnalyticsTable
+        reportId="inventory_value"
         title="Inventory Valuation Master Table"
         description="Comprehensive valuation breakdown of all closing stock items"
         products={products}
@@ -134,6 +139,8 @@ export const InventoryValueView: React.FC<InventoryValueViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Inventory Value Floor Audit', 'general', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
       />
     </div>
   );

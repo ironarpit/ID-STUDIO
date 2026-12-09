@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { cleanDateOnly } from '../../utils/fileParser';
 import { EyeOff, Boxes, Coins, ShoppingBag, SlidersHorizontal } from 'lucide-react';
@@ -10,6 +10,8 @@ interface ZeroSalesViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 type MaxSalesOption = 0 | 1 | 2 | 3 | 4 | 5;
@@ -20,7 +22,9 @@ export const ZeroSalesView: React.FC<ZeroSalesViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   // Max Sales Filter (Default: <= 5 Sales)
   const [maxSalesOption, setMaxSalesOption] = useState<MaxSalesOption>(5);
@@ -229,6 +233,7 @@ export const ZeroSalesView: React.FC<ZeroSalesViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="zero_sales"
         title="Zero Sales Products Analysis"
         description={`Catalog SKUs with ${maxSalesLabel} & ${closingStockLabel} — ranked by highest inventory value`}
         products={zeroSalesProducts}
@@ -236,6 +241,9 @@ export const ZeroSalesView: React.FC<ZeroSalesViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit(`Zero Sales Floor Audit (${maxSalesLabel}, ${closingStockLabel})`, 'zero_sales', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
+        externalFilters={[`Max Sales: ${maxSalesLabel}`, `Closing Stock: ${closingStockLabel}`]}
         extraColumns={[
           {
             key: 'lastPurchaseDate',

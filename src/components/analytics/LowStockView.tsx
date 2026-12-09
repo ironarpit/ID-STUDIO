@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { AlertTriangle, Boxes, Coins, Clock } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface LowStockViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const LowStockView: React.FC<LowStockViewProps> = ({
@@ -16,7 +18,9 @@ export const LowStockView: React.FC<LowStockViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const lowStockProducts = React.useMemo(() => {
     const list = products.filter((p) => {
@@ -111,6 +115,7 @@ export const LowStockView: React.FC<LowStockViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="low_stock"
         title="Low Stock & Replenishment Priority"
         description="Prioritized by Fast Moving SKUs + Very Low Days Cover first"
         products={lowStockProducts}
@@ -118,6 +123,8 @@ export const LowStockView: React.FC<LowStockViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Low Stock Floor Audit', 'low_stock', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
         extraColumns={[
           {
             key: 'suggestedReorder',

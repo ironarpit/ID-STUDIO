@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { Turtle, Boxes, Coins, Clock } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface SlowMovingViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const SlowMovingView: React.FC<SlowMovingViewProps> = ({
@@ -16,7 +18,9 @@ export const SlowMovingView: React.FC<SlowMovingViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const slowProducts = React.useMemo(() => {
     const list = products.filter((p) => {
@@ -99,6 +103,7 @@ export const SlowMovingView: React.FC<SlowMovingViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="slow_moving"
         title="Slow Moving Products Analysis"
         description="Products with high closing stock relative to low sales output — ranked by highest inventory value"
         products={slowProducts}
@@ -106,6 +111,8 @@ export const SlowMovingView: React.FC<SlowMovingViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Slow Moving Floor Audit', 'dead_stock', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
       />
     </div>
   );

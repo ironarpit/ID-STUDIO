@@ -1,6 +1,15 @@
 import React, { useState } from 'react';
 import { EyeOff, AlertOctagon, PackagePlus, ArrowRight, Eye } from 'lucide-react';
-import { Product, ComputedProductAnalytics, AnalyticsViewType } from '../../types';
+import { Product, ComputedProductAnalytics, AnalyticsViewType, StockReportMeta } from '../../types';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
+import { productToReportRow } from '../../utils/stockReportBuilders';
 
 interface ProblemStockSectionProps {
   products: Product[];
@@ -8,6 +17,8 @@ interface ProblemStockSectionProps {
   onSelectView: (view: AnalyticsViewType) => void;
   onSelectProduct: (p: Product) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 type ModeType = 'zero_sales' | 'dead_stock' | 'overstock';
@@ -17,7 +28,9 @@ export const ProblemStockSection: React.FC<ProblemStockSectionProps> = ({
   analyticsMap,
   onSelectView,
   onSelectProduct,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   const [activeMode, setActiveMode] = useState<ModeType>('zero_sales');
 
@@ -133,6 +146,34 @@ export const ProblemStockSection: React.FC<ProblemStockSectionProps> = ({
   const current = getCurrentData();
   const Icon = current.icon;
 
+  const buildSharePayload = (): StockReportPayload => {
+    const cols: StockReportColumn[] = [
+      { key: 'code', label: 'Code', type: 'code', align: 'center', minWidth: 115 },
+      { key: 'name', label: 'Product Name', type: 'text', align: 'left', weight: 2.6 },
+      { key: 'category', label: 'Category', type: 'text', align: 'left', weight: 1.2 },
+      { key: 'stock', label: 'Stock', type: 'number', align: 'right', minWidth: 80 },
+      { key: 'costPrice', label: 'Cost Price', type: 'currency', align: 'right', minWidth: 110 },
+      { key: 'inventoryValueCost', label: 'Locked Inv. Value', type: 'currency', align: 'right', minWidth: 135 },
+      { key: 'retailPrice', label: 'Retail Price', type: 'currency', align: 'right', minWidth: 110 },
+      { key: 'stockAgeDays', label: 'Age (Days)', type: 'text', align: 'center', minWidth: 90 },
+    ];
+    const rows = current.data.list.map((p) => productToReportRow(p, analyticsMap));
+    return {
+      reportId: `problem_stock_${activeMode}`,
+      title: current.title,
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: formatReportPeriodClean(undefined, reportMeta),
+      generatedAt: formatReportTimestamp(),
+      summaryKPIs: [
+        { label: 'Total SKUs', value: current.data.list.length.toLocaleString('en-IN') },
+        { label: 'Units in Stock', value: current.data.totalUnits.toLocaleString('en-IN') },
+        { label: 'Inventory Value Locked', value: `₹${Math.round(current.data.invValue).toLocaleString('en-IN')}` },
+      ],
+      totalCount: rows.length,
+      sections: [{ title: current.title, count: rows.length, columns: cols, rows }],
+    };
+  };
+
   return (
     <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'} shadow-2xs space-y-4`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3 border-slate-100 dark:border-slate-700">
@@ -148,32 +189,41 @@ export const ProblemStockSection: React.FC<ProblemStockSectionProps> = ({
           </div>
         </div>
 
-        {/* Tab switcher */}
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
-          <button
-            onClick={() => setActiveMode('zero_sales')}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeMode === 'zero_sales' ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Zero Sales ({zeroSalesData.list.length})
-          </button>
-          <button
-            onClick={() => setActiveMode('dead_stock')}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeMode === 'dead_stock' ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Dead Stock ({deadStockData.list.length})
-          </button>
-          <button
-            onClick={() => setActiveMode('overstock')}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeMode === 'overstock' ? 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Overstock ({overstockData.list.length})
-          </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <ShareReportMenu
+            getPayload={buildSharePayload}
+            disabled={current.data.list.length === 0}
+            isDarkMode={isDarkMode}
+            compact
+          />
+
+          {/* Tab switcher */}
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
+            <button
+              onClick={() => setActiveMode('zero_sales')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeMode === 'zero_sales' ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Zero Sales ({zeroSalesData.list.length})
+            </button>
+            <button
+              onClick={() => setActiveMode('dead_stock')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeMode === 'dead_stock' ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Dead Stock ({deadStockData.list.length})
+            </button>
+            <button
+              onClick={() => setActiveMode('overstock')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeMode === 'overstock' ? 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Overstock ({overstockData.list.length})
+            </button>
+          </div>
         </div>
       </div>
 

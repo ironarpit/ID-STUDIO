@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { Zap, TrendingUp, Coins, Boxes } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface FastMovingViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const FastMovingView: React.FC<FastMovingViewProps> = ({
@@ -16,7 +18,9 @@ export const FastMovingView: React.FC<FastMovingViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const fastProducts = React.useMemo(() => {
     const list = products.filter((p) => {
@@ -87,6 +91,7 @@ export const FastMovingView: React.FC<FastMovingViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="fast_moving"
         title="Fast Moving Products Analysis"
         description="Top velocity SKUs generating the primary sales throughput"
         products={fastProducts}
@@ -94,6 +99,8 @@ export const FastMovingView: React.FC<FastMovingViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Fast Moving Floor Audit', 'top_100', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
       />
     </div>
   );

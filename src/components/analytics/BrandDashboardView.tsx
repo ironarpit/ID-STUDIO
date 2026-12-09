@@ -1,21 +1,33 @@
 import React, { useState, useMemo } from 'react';
 import { Briefcase, Zap, Turtle, EyeOff, PackageX, Layers, Tags, X } from 'lucide-react';
-import { Product, ComputedProductAnalytics } from '../../types';
+import { Product, ComputedProductAnalytics, StockReportMeta } from '../../types';
 import { computeBrandSummaries } from '../../utils/analytics';
 import { MultiSelectDropdown } from '../MultiSelectDropdown';
 import { ActiveFilterChips } from '../ActiveFilterChips';
 import { computeLinkedClassificationOptions } from '../../utils/linkedFilters';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 
 interface BrandDashboardViewProps {
   products: Product[];
   analyticsMap: Map<string, ComputedProductAnalytics>;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
   products,
   analyticsMap,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   const [selectedMainCodes, setSelectedMainCodes] = useState<string[]>([]);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
@@ -62,6 +74,38 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
     return computeBrandSummaries(filteredProducts, analyticsMap);
   }, [filteredProducts, analyticsMap]);
 
+  const buildSharePayload = (): StockReportPayload => {
+    const filtersList: string[] = [];
+    if (selectedMainCodes.length > 0) filtersList.push(`MainCode: ${selectedMainCodes.join(', ')}`);
+    if (selectedCategories.length > 0) filtersList.push(`Category: ${selectedCategories.join(', ')}`);
+
+    const cols: StockReportColumn[] = [
+      { key: 'brand', label: 'Brand', type: 'text', align: 'left', weight: 2.2 },
+      { key: 'productCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 75 },
+      { key: 'closingStock', label: 'Closing Stock', type: 'number', align: 'right', minWidth: 100 },
+      { key: 'salesQuantity', label: 'Sales Qty', type: 'number', align: 'right', minWidth: 95 },
+      { key: 'inventoryValue', label: 'Inventory Cost', type: 'currency', align: 'right', minWidth: 135 },
+      { key: 'retailValue', label: 'Retail Value', type: 'currency', align: 'right', minWidth: 130 },
+      { key: 'salesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 130 },
+      { key: 'outOfStock', label: 'OOS SKUs', type: 'number', align: 'right', minWidth: 85 },
+    ];
+
+    return {
+      reportId: 'brand_performance_dashboard',
+      title: 'Brand Performance Dashboard',
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: formatReportPeriodClean(undefined, reportMeta),
+      generatedAt: formatReportTimestamp(),
+      activeFilters: filtersList,
+      summaryKPIs: [
+        { label: 'Brands', value: brands.length },
+        { label: 'Filtered Products', value: filteredProducts.length.toLocaleString('en-IN') },
+      ],
+      totalCount: brands.length,
+      sections: [{ title: 'Brand Performance Breakdown', count: brands.length, columns: cols, rows: brands }],
+    };
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -71,6 +115,12 @@ export const BrandDashboardView: React.FC<BrandDashboardViewProps> = ({
             Unified stock, sales, valuation, and velocity breakdown across {brands.length} brand lines ({filteredProducts.length} filtered products of {products.length} total)
           </p>
         </div>
+        <ShareReportMenu
+          getPayload={buildSharePayload}
+          disabled={brands.length === 0}
+          isDarkMode={isDarkMode}
+          compact
+        />
       </div>
 
       {/* Multi-Select Filters Bar & Presets */}

@@ -19,8 +19,7 @@ import {
   Zap,
   Boxes,
   Tags,
-  ClipboardCheck,
-  Copy
+  ClipboardCheck
 } from 'lucide-react';
 import { Product, ComputedProductAnalytics, StockReportMeta } from '../../types';
 import { cleanDateOnly, formatCleanSalesPeriod } from '../../utils/fileParser';
@@ -30,6 +29,8 @@ import { formatStandardStockProductsText, copyToClipboard } from '../../utils/co
 import { MultiSelectDropdown } from '../MultiSelectDropdown';
 import { ActiveFilterChips } from '../ActiveFilterChips';
 import { computeLinkedClassificationOptions } from '../../utils/linkedFilters';
+import { ShareReportMenu } from './ShareReportMenu';
+import { StockReportColumn, StockReportPayload, normalizeStoreName } from '../../utils/stockReportTypes';
 
 interface AnalyticsTableProps {
   title: string;
@@ -49,10 +50,14 @@ interface AnalyticsTableProps {
   isDarkMode?: boolean;
   reportMeta?: StockReportMeta | null;
   storeName?: string;
+  reportId?: string;
+  externalFilters?: string[];
   extraColumns?: Array<{
     key: string;
     label: string;
     render: (p: Product, calc: ComputedProductAnalytics | undefined) => React.ReactNode;
+    exportValue?: (p: Product, calc: ComputedProductAnalytics | undefined) => string | number;
+    exportType?: StockReportColumn['type'];
   }>;
 }
 
@@ -97,6 +102,8 @@ export const AnalyticsTable: React.FC<AnalyticsTableProps> = ({
   isDarkMode,
   reportMeta,
   storeName = 'PATAN',
+  reportId,
+  externalFilters,
   extraColumns
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -110,13 +117,14 @@ export const AnalyticsTable: React.FC<AnalyticsTableProps> = ({
 
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(50);
-  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
-  const handleCopy = async () => {
-    if (sortedProducts.length === 0) return;
-
-    // Collect active filter labels
+  const collectActiveFilters = () => {
     const activeFilters: string[] = [];
+    if (externalFilters && externalFilters.length > 0) {
+      externalFilters.forEach((f) => {
+        if (f && f.trim()) activeFilters.push(f.trim());
+      });
+    }
     if (selectedMainCodes.length > 0) {
       activeFilters.push(`MainCodes: ${selectedMainCodes.join(', ')}`);
     }
@@ -132,28 +140,27 @@ export const AnalyticsTable: React.FC<AnalyticsTableProps> = ({
     if (selectedRankRange !== 'all') {
       activeFilters.push(`Rank: ${selectedRankRange}`);
     }
+    return activeFilters;
+  };
 
+  const handleCopy = async () => {
+    if (sortedProducts.length === 0) return false;
+
+    const activeFilters = collectActiveFilters();
     const cleanPeriod = reportMeta?.reportPeriodText
       ? formatCleanSalesPeriod(reportMeta.reportPeriodText)
       : 'Not Available';
 
     const text = formatStandardStockProductsText(sortedProducts, {
       title,
-      store: storeName,
+      store: normalizeStoreName(storeName, reportMeta),
       activeFilters: activeFilters.length > 0 ? activeFilters : undefined,
       search: searchTerm.trim() || undefined,
       salesPeriod: cleanPeriod,
       analyticsMap,
     });
 
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopyFeedback(`Copied ${sortedProducts.length} products`);
-      setTimeout(() => setCopyFeedback(null), 2500);
-    } else {
-      setCopyFeedback('Failed to copy');
-      setTimeout(() => setCopyFeedback(null), 2500);
-    }
+    return copyToClipboard(text);
   };
 
   // Quick preset handlers for MainCodes
@@ -527,6 +534,118 @@ export const AnalyticsTable: React.FC<AnalyticsTableProps> = ({
     XLSX.writeFile(wb, fileName);
   };
 
+  const getCellExportValue = (p: Product, calc: ComputedProductAnalytics | undefined, colId: string): string | number => {
+    if (colId === 'barcode') return String(p.barcode || '');
+    if (colId === 'localCode') return String(p.localCode || p.bansalCode || p.code || '');
+    if (colId === 'mainCode') return String(p.mainCode || '');
+    if (colId === 'name') return p.name || p.itemName || 'Unknown Product';
+    if (colId === 'category') return p.category || 'General';
+    if (colId === 'costPrice') return p.costPrice ?? 0;
+    if (colId === 'mrp') return p.mrp ?? 0;
+    if (colId === 'retailPrice') return p.retailPrice ?? p.mrp ?? 0;
+    if (colId === 'marginPct') return calc ? Number(calc.marginPct.toFixed(1)) : 0;
+    if (colId === 'stock') return p.stock ?? 0;
+    if (colId === 'salesCount') return p.salesCount ?? 0;
+    if (colId === 'avgDailySales') return calc ? Number(calc.avgDailySales.toFixed(2)) : 0;
+    if (colId === 'daysCover') {
+      const ads = (p.salesCount || 0) / 30;
+      return ads > 0 ? Number((p.stock / ads).toFixed(1)) : (p.stock <= 0 ? 0 : 'N/A');
+    }
+    if (colId === 'inventoryValue') return calc ? calc.inventoryValue : (p.stock * (p.costPrice || p.retailPrice || 0));
+    if (colId === 'salesValue') return calc ? calc.salesValue : (p.salesCount * (p.retailPrice || 0));
+    if (colId === 'abcCategory') return calc ? calc.abcCategory : 'C';
+    if (colId === 'movementStatus') return calc ? calc.movementStatus : 'normal';
+    if (colId === 'stockStatus') return calc ? calc.stockStatus : (p.stock <= 0 ? 'out_of_stock' : 'in_stock');
+    if (colId === 'stockAgeGroup') return calc ? calc.stockAgeGroup : 'Unknown';
+    if (colId === 'lastPurchaseDate') return cleanDateOnly(p.lastPurchaseDate) || '—';
+    if (colId === 'monthsOfStock') return calc ? `${calc.monthsOfStock.toFixed(1)} Mos` : '—';
+    if (colId === 'suggestedReorder') return calc ? calc.suggestedReorder : 0;
+    if (colId === 'salesPriority') {
+      const sales = p.salesCount || 0;
+      return sales > 0 ? `${sales} Sold (Priority Order)` : 'No Sales';
+    }
+    if (colId === 'aiRecommendation') return calc ? calc.aiRecommendation : '—';
+    if (colId.startsWith('custom_')) {
+      const k = colId.replace('custom_', '');
+      return p.rawRowData && p.rawRowData[k] !== undefined ? String(p.rawRowData[k]) : '—';
+    }
+    return '';
+  };
+
+  const getColumnMetaType = (colId: string): StockReportColumn['type'] => {
+    if (['barcode', 'localCode'].includes(colId)) return 'code';
+    if (['costPrice', 'mrp', 'retailPrice', 'inventoryValue', 'salesValue'].includes(colId)) return 'currency';
+    if (colId === 'marginPct') return 'percent';
+    if (['stock', 'salesCount', 'avgDailySales', 'daysCover', 'suggestedReorder'].includes(colId)) return 'number';
+    if (['mainCode', 'abcCategory', 'movementStatus', 'stockStatus', 'stockAgeGroup'].includes(colId)) return 'badge';
+    return 'text';
+  };
+
+  const buildAnalyticsTablePayload = (): StockReportPayload => {
+    const visibleColIds = new Set(visibleColumns.map((c) => c.id));
+    const reportCols: StockReportColumn[] = visibleColumns.map((col) => ({
+      key: col.id,
+      label: col.label.replace(/\s*\(₹\)\s*$/, ''),
+      type: getColumnMetaType(col.id),
+    }));
+
+    const extraColsToInclude = (extraColumns || []).filter((ec) => !visibleColIds.has(ec.key));
+    extraColsToInclude.forEach((ec) => {
+      reportCols.push({
+        key: ec.key,
+        label: ec.label,
+        type: ec.exportType || getColumnMetaType(ec.key),
+      });
+    });
+
+    const rows = sortedProducts.map((p) => {
+      const calc = analyticsMap.get(p.id);
+      const rowObj: Record<string, any> = {};
+      visibleColumns.forEach((col) => {
+        rowObj[col.id] = getCellExportValue(p, calc, col.id);
+      });
+      extraColsToInclude.forEach((ec) => {
+        rowObj[ec.key] = ec.exportValue ? ec.exportValue(p, calc) : getCellExportValue(p, calc, ec.key);
+      });
+      return rowObj;
+    });
+
+    const totalStock = sortedProducts.reduce((acc, p) => acc + (p.stock ?? 0), 0);
+    const totalSales = sortedProducts.reduce((acc, p) => acc + (p.salesCount ?? 0), 0);
+    const totalInvValue = sortedProducts.reduce((acc, p) => acc + (analyticsMap.get(p.id)?.inventoryValue ?? 0), 0);
+
+    const activeFilters = collectActiveFilters();
+    const cleanPeriod = reportMeta?.reportPeriodText
+      ? formatCleanSalesPeriod(reportMeta.reportPeriodText)
+      : 'Not Available';
+
+    return {
+      reportId: reportId || title.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+      title,
+      subtitle: description,
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: cleanPeriod,
+      activeFilters,
+      searchTerm: searchTerm.trim() || undefined,
+      totalCount: sortedProducts.length,
+      summaryKPIs: [
+        { label: 'Filtered SKUs', value: sortedProducts.length.toLocaleString('en-IN') },
+        { label: 'Total Stock Qty', value: totalStock.toLocaleString('en-IN') },
+        { label: 'Total Sales Qty', value: totalSales.toLocaleString('en-IN') },
+        { label: 'Total Stock Value', value: `₹${Math.round(totalInvValue).toLocaleString('en-IN')}` },
+      ],
+      sections: [
+        {
+          title: `${title} (${sortedProducts.length} SKUs)`,
+          count: sortedProducts.length,
+          columns: reportCols,
+          rows,
+          emptyMessage: 'No products matching the selected filters and search criteria.',
+        },
+      ],
+    };
+  };
+
   // HTML Print Report
   const handlePrint = () => {
     const headersHtml = visibleColumns
@@ -852,33 +971,21 @@ export const AnalyticsTable: React.FC<AnalyticsTableProps> = ({
           {/* Column Customization Button */}
           <button
             onClick={() => setShowColumnPicker(true)}
-            className="flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 font-bold text-xs px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 transition-all cursor-pointer active:scale-95 shadow-2xs"
+            className="flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 font-bold text-xs px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 transition-all cursor-pointer active:scale-95"
             title="Customize Visible Columns for View & Excel Download"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Columns ({visibleColumns.length})</span>
           </button>
 
-          {/* Copy Filtered Products Button */}
-          <button
-            onClick={handleCopy}
+          {/* Unified SHARE Dropdown Menu (WhatsApp, Excel, Image, TXT) */}
+          <ShareReportMenu
+            getPayload={buildAnalyticsTablePayload}
+            onCopyWhatsApp={handleCopy}
+            onDownloadExcel={handleExportExcel}
             disabled={sortedProducts.length === 0}
-            className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs px-3 py-1.5 rounded-xl shadow-2xs transition-all active:scale-95 cursor-pointer"
-            title={`Copy ${sortedProducts.length} filtered items (plain-text format for WhatsApp)`}
-          >
-            <Copy className="w-3.5 h-3.5" />
-            <span>{copyFeedback || `COPY FILTERED PRODUCTS (${sortedProducts.length})`}</span>
-          </button>
-
-          {/* Real Formatted Excel (.xlsx) Export */}
-          <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3 py-1.5 rounded-xl shadow-2xs transition-all active:scale-95 cursor-pointer"
-            title="Download Custom Excel (.xlsx) containing only selected columns"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Excel (.xlsx)</span>
-          </button>
+            isDarkMode={!!isDarkMode}
+          />
 
           {/* Print / PDF Button */}
           <button

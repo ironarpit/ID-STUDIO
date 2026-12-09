@@ -33,12 +33,14 @@ import {
   Line,
   ComposedChart
 } from 'recharts';
-import { Product, ComputedProductAnalytics } from '../../types';
+import { Product, ComputedProductAnalytics, StockReportMeta } from '../../types';
 import {
   computeCategorySummaries,
   computeBrandSummaries,
   computeSupplierSummaries
 } from '../../utils/analytics';
+import { ShareReportMenu } from './ShareReportMenu';
+import { StockReportPayload, normalizeStoreName } from '../../utils/stockReportTypes';
 
 interface DetailedDiagramsModalProps {
   isOpen: boolean;
@@ -47,6 +49,8 @@ interface DetailedDiagramsModalProps {
   analyticsMap: Map<string, ComputedProductAnalytics>;
   initialTab?: 'categories' | 'brands' | 'suppliers' | 'abc';
   onInspectProducts?: (products: Product[], title: string) => void;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
   isDarkMode?: boolean;
 }
 
@@ -67,6 +71,8 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
   analyticsMap,
   initialTab = 'categories',
   onInspectProducts = (_prods: Product[], _title: string) => {},
+  reportMeta,
+  storeName = 'PATAN',
   isDarkMode
 }) => {
   const [activeTab, setActiveTab] = useState<DiagramTab>(initialTab);
@@ -185,10 +191,10 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
     let list = [...allSuppliers];
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase();
-      list = list.filter(s => s.supplier.toLowerCase().includes(term));
+      list = list.filter(s => (s.supplierName || '').toLowerCase().includes(term));
     }
     list.sort((a, b) => {
-      if (sortBy === 'name-asc') return a.supplier.localeCompare(b.supplier);
+      if (sortBy === 'name-asc') return (a.supplierName || '').localeCompare(b.supplierName || '');
       if (sortBy === 'value-asc') return a.inventoryValue - b.inventoryValue;
       return b.inventoryValue - a.inventoryValue;
     });
@@ -253,7 +259,7 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
     } else if (activeTab === 'suppliers') {
       const headers = ['Supplier', 'Product Count', 'Closing Stock', 'Inventory Value (₹)', 'Retail Value (₹)', 'Sales Quantity', 'Sales Value (₹)'];
       const rows = filteredSuppliers.map(s => [
-        `"${s.supplier}"`,
+        `"${s.supplierName}"`,
         s.productCount || 0,
         s.closingStock || 0,
         (s.inventoryValue || 0).toFixed(2),
@@ -263,6 +269,156 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
       ]);
       downloadCSVContent('All_Suppliers_Detailed_Diagram_Report.csv', headers, rows);
     }
+  };
+
+  const buildSharePayload = (): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName);
+    const salesPeriod = reportMeta?.reportPeriodText || null;
+    const sortLabel = sortBy === 'value-desc' ? 'Highest First' : sortBy === 'value-asc' ? 'Lowest First' : 'A - Z';
+    const activeFilters = [`Tab: ${activeTab.toUpperCase()}`, `Sort: ${sortLabel}`];
+    if (activeTab === 'categories') activeFilters.push(`Metric: ${catMetric}`);
+    if (activeTab === 'brands') activeFilters.push(`Metric: ${brandMetric}`);
+
+    if (activeTab === 'categories') {
+      return {
+        reportId: 'detailed_categories_diagram',
+        title: 'All Categories Breakdown',
+        subtitle: 'Category inventory value, stock, sales revenue, and margin',
+        storeName: cleanStore,
+        salesPeriod,
+        activeFilters,
+        searchTerm: searchTerm.trim(),
+        totalCount: filteredCategories.length,
+        sections: [
+          {
+            title: 'Category Breakdown',
+            count: filteredCategories.length,
+            columns: [
+              { key: 'category', label: 'Category', type: 'text', weight: 2.0 },
+              { key: 'productCount', label: 'SKUs', type: 'number' },
+              { key: 'closingStock', label: 'Stock', type: 'number' },
+              { key: 'inventoryValue', label: 'Cost Value (₹)', type: 'currency' },
+              { key: 'retailValue', label: 'Retail Value (₹)', type: 'currency' },
+              { key: 'salesQuantity', label: 'Sales Qty', type: 'number' },
+              { key: 'salesValue', label: 'Sales Value (₹)', type: 'currency' },
+              { key: 'margin', label: 'Margin %', type: 'percent' },
+            ],
+            rows: filteredCategories.map((c) => ({
+              category: c.category,
+              productCount: c.productCount || 0,
+              closingStock: c.closingStock || 0,
+              inventoryValue: c.inventoryValue || 0,
+              retailValue: c.retailValue || 0,
+              salesQuantity: c.salesQuantity || 0,
+              salesValue: c.salesValue || 0,
+              margin: c.margin || 0,
+            })),
+          },
+        ],
+      };
+    }
+
+    if (activeTab === 'brands') {
+      return {
+        reportId: 'detailed_brands_diagram',
+        title: 'All Brands Breakdown',
+        subtitle: 'Brand inventory valuation, closing stock, and sales performance',
+        storeName: cleanStore,
+        salesPeriod,
+        activeFilters,
+        searchTerm: searchTerm.trim(),
+        totalCount: filteredBrands.length,
+        sections: [
+          {
+            title: 'Brand Breakdown',
+            count: filteredBrands.length,
+            columns: [
+              { key: 'brand', label: 'Brand', type: 'text', weight: 2.0 },
+              { key: 'productCount', label: 'SKUs', type: 'number' },
+              { key: 'closingStock', label: 'Stock', type: 'number' },
+              { key: 'inventoryValue', label: 'Cost Value (₹)', type: 'currency' },
+              { key: 'retailValue', label: 'Retail Value (₹)', type: 'currency' },
+              { key: 'salesQuantity', label: 'Sales Qty', type: 'number' },
+              { key: 'salesValue', label: 'Sales Value (₹)', type: 'currency' },
+            ],
+            rows: filteredBrands.map((b) => ({
+              brand: b.brand,
+              productCount: b.productCount || 0,
+              closingStock: b.closingStock || 0,
+              inventoryValue: b.inventoryValue || 0,
+              retailValue: b.retailValue || 0,
+              salesQuantity: b.salesQuantity || 0,
+              salesValue: b.salesValue || 0,
+            })),
+          },
+        ],
+      };
+    }
+
+    if (activeTab === 'suppliers') {
+      return {
+        reportId: 'detailed_suppliers_diagram',
+        title: 'All Suppliers Breakdown',
+        subtitle: 'Vendor inventory stock value, sales volume, and valuation summary',
+        storeName: cleanStore,
+        salesPeriod,
+        activeFilters,
+        searchTerm: searchTerm.trim(),
+        totalCount: filteredSuppliers.length,
+        sections: [
+          {
+            title: 'Supplier Breakdown',
+            count: filteredSuppliers.length,
+            columns: [
+              { key: 'supplierName', label: 'Supplier', type: 'text', weight: 2.2 },
+              { key: 'productCount', label: 'SKUs', type: 'number' },
+              { key: 'closingStock', label: 'Stock', type: 'number' },
+              { key: 'inventoryValue', label: 'Cost Value (₹)', type: 'currency' },
+              { key: 'retailValue', label: 'Retail Value (₹)', type: 'currency' },
+              { key: 'salesQuantity', label: 'Sales Qty', type: 'number' },
+              { key: 'salesValue', label: 'Sales Value (₹)', type: 'currency' },
+            ],
+            rows: filteredSuppliers.map((s) => ({
+              supplierName: s.supplierName,
+              productCount: s.productCount || 0,
+              closingStock: s.closingStock || 0,
+              inventoryValue: s.inventoryValue || 0,
+              retailValue: s.retailValue || 0,
+              salesQuantity: s.salesQuantity || 0,
+              salesValue: s.salesValue || 0,
+            })),
+          },
+        ],
+      };
+    }
+
+    return {
+      reportId: 'detailed_abc_revenue_matrix',
+      title: 'ABC Revenue Matrix',
+      subtitle: 'Pareto SKU contribution and inventory capital allocation',
+      storeName: cleanStore,
+      salesPeriod,
+      activeFilters: ['Tab: ABC MATRIX'],
+      totalCount: abcDistribution.length,
+      sections: [
+        {
+          title: 'ABC Classification Breakdown',
+          count: abcDistribution.length,
+          columns: [
+            { key: 'name', label: 'Class', type: 'text', weight: 2.2 },
+            { key: 'skus', label: 'SKUs', type: 'number' },
+            { key: 'salesValue', label: 'Sales Value (₹)', type: 'currency' },
+            { key: 'inventoryValue', label: 'Inventory Value (₹)', type: 'currency' },
+          ],
+          rows: abcDistribution.map((item) => ({
+            name: item.name,
+            skus: item.skus,
+            salesValue: item.salesValue,
+            inventoryValue: item.inventoryValue,
+          })),
+        },
+      ],
+    };
   };
 
   const downloadCSVContent = (filename: string, headers: string[], rows: (string | number)[][]) => {
@@ -341,14 +497,21 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={handleExportCSV}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer"
-              title="Download Data CSV"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
-            </button>
+            <ShareReportMenu
+              getPayload={buildSharePayload}
+              compact
+              isDarkMode={isDarkMode}
+            />
+            {activeTab !== 'abc' && (
+              <button
+                onClick={handleExportCSV}
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer"
+                title="Download Data CSV"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+            )}
             <button
               onClick={onClose}
               className="p-1.5 text-indigo-200 hover:text-white hover:bg-indigo-800/80 rounded-xl transition-colors cursor-pointer shrink-0"
@@ -737,7 +900,7 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                       <XAxis
-                        dataKey="supplier"
+                        dataKey="supplierName"
                         stroke={textColor}
                         fontSize={10}
                         interval={0}
@@ -760,7 +923,7 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
                         fill="#0891b2"
                         radius={[6, 6, 0, 0]}
                         onClick={(data: any) => {
-                          if (data && data.supplier) handleInspectSupplier(data.supplier);
+                          if (data && data.supplierName) handleInspectSupplier(data.supplierName);
                         }}
                         className="cursor-pointer hover:opacity-85"
                       >
@@ -777,8 +940,8 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {filteredSuppliers.map((sup, idx) => (
                   <div
-                    key={sup.supplier}
-                    onClick={() => handleInspectSupplier(sup.supplier)}
+                    key={sup.supplierName}
+                    onClick={() => handleInspectSupplier(sup.supplierName)}
                     className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-cyan-500 hover:bg-cyan-50/10 transition-all cursor-pointer shadow-2xs group flex flex-col justify-between"
                   >
                     <div>
@@ -788,7 +951,7 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
                             #{idx + 1}
                           </span>
                           <h5 className="font-extrabold text-xs sm:text-sm truncate text-slate-900 dark:text-white group-hover:text-cyan-600">
-                            {sup.supplier}
+                            {sup.supplierName}
                           </h5>
                         </div>
                         <span className="text-[11px] font-bold text-cyan-600 bg-cyan-50 dark:bg-cyan-950/80 px-2 py-0.5 rounded-lg border border-cyan-200 dark:border-cyan-800">

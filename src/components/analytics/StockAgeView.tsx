@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { Clock, CalendarX, Boxes, Coins, Tag } from 'lucide-react';
 import { cleanDateOnly } from '../../utils/fileParser';
@@ -10,6 +10,8 @@ interface StockAgeViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const StockAgeView: React.FC<StockAgeViewProps> = ({
@@ -17,7 +19,9 @@ export const StockAgeView: React.FC<StockAgeViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
 
@@ -123,6 +127,7 @@ export const StockAgeView: React.FC<StockAgeViewProps> = ({
 
       {/* Stock Ageing Table */}
       <AnalyticsTable
+        reportId="stock_age"
         title={`Stock Ageing Analysis ${selectedGroup !== 'all' ? `(${selectedGroup} Days Group)` : '(All Batches)'}`}
         description="Calculates inventory ageing from purchase/stock date to highlight slow-turning, aged stock"
         products={filteredProducts}
@@ -130,6 +135,9 @@ export const StockAgeView: React.FC<StockAgeViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Aged Stock Floor Audit', 'dead_stock', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
+        externalFilters={selectedGroup !== 'all' ? [`Age Group: ${selectedGroup} Days`] : undefined}
         extraColumns={[
           {
             key: 'lastPurchaseDate',

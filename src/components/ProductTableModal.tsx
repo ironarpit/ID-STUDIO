@@ -9,8 +9,7 @@ import {
    Layers,
    Tag,
    Eye,
-   ClipboardCheck,
-   Copy
+   ClipboardCheck
 } from 'lucide-react';
 import { Product, AuditType, StockReportMeta } from '../types';
 import { cleanBarcode, formatCleanSalesPeriod } from '../utils/fileParser';
@@ -20,6 +19,8 @@ import { MultiSelectDropdown } from './MultiSelectDropdown';
 import { useModalTransition } from '../utils/useModalTransition';
 import { computeLinkedClassificationOptions } from '../utils/linkedFilters';
 import { ActiveFilterChips } from './ActiveFilterChips';
+import { ShareReportMenu } from './analytics/ShareReportMenu';
+import { StockReportPayload, normalizeStoreName } from '../utils/stockReportTypes';
 
 interface ProductTableModalProps {
   isOpen: boolean;
@@ -48,11 +49,8 @@ export const ProductTableModal: React.FC<ProductTableModalProps> = ({
   const [filterLowStock, setFilterLowStock] = useState(false);
   const [sortBy, setSortBy] = useState<'name' | 'mrp' | 'stock'>('name');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
-  const handleCopyFiltered = async () => {
-    if (sortedProducts.length === 0) return;
-
+  const getActiveFilters = () => {
     const activeFilters: string[] = [];
     if (selectedMainCodes.length > 0) {
       activeFilters.push(`MainCodes: ${selectedMainCodes.join(', ')}`);
@@ -61,29 +59,84 @@ export const ProductTableModal: React.FC<ProductTableModalProps> = ({
       activeFilters.push(`Categories: ${selectedCategories.join(', ')}`);
     }
     if (filterLowStock) {
-      activeFilters.push('Low Stock: Yes');
+      activeFilters.push('Low Stock: <= 10');
     }
+    return activeFilters;
+  };
 
+  const handleCopyFiltered = async () => {
+    if (sortedProducts.length === 0) return false;
+
+    const activeFilters = getActiveFilters();
     const cleanPeriod = reportMeta?.reportPeriodText
       ? formatCleanSalesPeriod(reportMeta.reportPeriodText)
       : 'Not Available';
 
     const text = formatStandardStockProductsText(sortedProducts, {
       title: 'STOCK IQ CATALOG',
-      store: storeName,
+      store: normalizeStoreName(storeName, reportMeta),
       activeFilters: activeFilters.length > 0 ? activeFilters : undefined,
       search: searchTerm.trim() || undefined,
       salesPeriod: cleanPeriod,
     });
 
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopyFeedback(`Copied ${sortedProducts.length} products`);
-      setTimeout(() => setCopyFeedback(null), 2500);
-    } else {
-      setCopyFeedback('Failed to copy');
-      setTimeout(() => setCopyFeedback(null), 2500);
-    }
+    return copyToClipboard(text);
+  };
+
+  const buildCatalogPayload = (): StockReportPayload => {
+    const activeFilters = getActiveFilters();
+    const cleanPeriod = reportMeta?.reportPeriodText
+      ? formatCleanSalesPeriod(reportMeta.reportPeriodText)
+      : 'Not Available';
+
+    return {
+      reportId: 'stock_catalog',
+      title: 'Stock Items Catalog',
+      subtitle: 'Active filtered Stock IQ catalog items',
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: cleanPeriod,
+      activeFilters,
+      searchTerm: searchTerm.trim() || undefined,
+      totalCount: sortedProducts.length,
+      summaryKPIs: [
+        { label: 'Matching SKUs', value: sortedProducts.length.toLocaleString('en-IN') },
+        {
+          label: 'Total Stock Qty',
+          value: sortedProducts.reduce((acc, p) => acc + (p.stock ?? 0), 0).toLocaleString('en-IN'),
+        },
+        {
+          label: 'Total Sales Qty',
+          value: sortedProducts.reduce((acc, p) => acc + (p.salesCount ?? 0), 0).toLocaleString('en-IN'),
+        },
+      ],
+      sections: [
+        {
+          title: 'Catalog Items',
+          count: sortedProducts.length,
+          columns: [
+            { key: 'code', label: 'Code / Barcode', type: 'code' },
+            { key: 'name', label: 'Product Name', type: 'text' },
+            { key: 'mainCode', label: 'MainCode', type: 'badge' },
+            { key: 'category', label: 'Category', type: 'text' },
+            { key: 'mrp', label: 'MRP', type: 'currency' },
+            { key: 'retailPrice', label: 'Retail', type: 'currency' },
+            { key: 'stock', label: 'Closing Stock', type: 'number' },
+            { key: 'salesCount', label: 'Sales Qty', type: 'number' },
+          ],
+          rows: sortedProducts.map((p) => ({
+            code: p.localCode || p.bansalCode || p.code || p.barcode || '',
+            name: p.name || p.itemName || 'Unknown Product',
+            mainCode: p.mainCode || '—',
+            category: p.category || 'General',
+            mrp: p.mrp ?? 0,
+            retailPrice: p.retailPrice ?? p.mrp ?? 0,
+            stock: p.stock ?? 0,
+            salesCount: p.salesCount ?? 0,
+          })),
+          emptyMessage: 'No matching catalog items found.',
+        },
+      ],
+    };
   };
 
   // Pagination state
@@ -212,16 +265,12 @@ export const ProductTableModal: React.FC<ProductTableModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyFiltered}
+            <ShareReportMenu
+              getPayload={buildCatalogPayload}
+              onCopyWhatsApp={handleCopyFiltered}
               disabled={searchedProducts.length === 0}
-              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs px-3 py-1.5 rounded-xl shadow-xs transition-all cursor-pointer active:scale-95 shrink-0"
-              title={`Copy ${sortedProducts.length} filtered items`}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{copyFeedback || `COPY FILTERED PRODUCTS (${sortedProducts.length})`}</span>
-            </button>
+              isDarkMode={isDarkMode}
+            />
 
             {onStartFloorAudit && searchedProducts.length > 0 && (
               <button

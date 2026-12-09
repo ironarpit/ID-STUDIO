@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 
@@ -9,6 +9,8 @@ interface MarginAnalysisViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const MarginAnalysisView: React.FC<MarginAnalysisViewProps> = ({
@@ -16,7 +18,9 @@ export const MarginAnalysisView: React.FC<MarginAnalysisViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const marginIssues = React.useMemo(() => {
     return products.filter((p) => {
@@ -72,6 +76,7 @@ export const MarginAnalysisView: React.FC<MarginAnalysisViewProps> = ({
 
       {/* Margin Table */}
       <AnalyticsTable
+        reportId="margin_analysis"
         title="Price & Margin Risk Analysis"
         description="Products flagged for price erosion, negative profit margins, or below cost sales"
         products={marginIssues.length > 0 ? marginIssues : products}
@@ -79,6 +84,8 @@ export const MarginAnalysisView: React.FC<MarginAnalysisViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Margin Risk Floor Audit', 'general', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
         extraColumns={[
           {
             key: 'marginPct',

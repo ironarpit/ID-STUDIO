@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Product, ComputedProductAnalytics, StockVariation } from '../../types';
+import { Product, ComputedProductAnalytics, StockReportMeta, StockVariation } from '../../types';
 import {
   loadStockVariations,
   deleteStockVariation,
@@ -21,6 +21,14 @@ import {
   Building2,
   Check
 } from 'lucide-react';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 
 interface StockVariationsViewProps {
   products: Product[];
@@ -28,6 +36,8 @@ interface StockVariationsViewProps {
   onSelectProduct: (p: Product) => void;
   isDarkMode?: boolean;
   onUpdateStockVariations?: (variations: Record<string, StockVariation>) => void;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export interface EnrichedStockVariation extends StockVariation {
@@ -44,7 +54,9 @@ export const StockVariationsView: React.FC<StockVariationsViewProps> = ({
   analyticsMap,
   onSelectProduct,
   isDarkMode = false,
-  onUpdateStockVariations
+  onUpdateStockVariations,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   const [variationsMap, setVariationsMap] = useState<Record<string, StockVariation>>(loadStockVariations);
   const [searchTerm, setSearchTerm] = useState('');
@@ -264,6 +276,61 @@ export const StockVariationsView: React.FC<StockVariationsViewProps> = ({
     };
   }, [editingVariation, editPhysicalCount]);
 
+  const buildSharePayload = (): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName, reportMeta);
+    const cleanPeriod = formatReportPeriodClean(undefined, reportMeta);
+    const statusLabels: Record<typeof statusFilter, string> = {
+      all: 'All Statuses',
+      active: 'Active in Stock',
+      missing: 'Missing from Current Stock',
+      review: 'Needs Review (Reused Code)',
+    };
+
+    const cols: StockReportColumn[] = [
+      { key: 'code', label: 'Code', type: 'code', align: 'center', minWidth: 115 },
+      { key: 'name', label: 'Product Name', type: 'text', align: 'left', weight: 2.5 },
+      { key: 'systemStock', label: 'System Stock', type: 'number', align: 'right', minWidth: 100 },
+      { key: 'physicalStock', label: 'Physical Count', type: 'number', align: 'right', minWidth: 105 },
+      { key: 'adjustment', label: 'Adjustment', type: 'text', align: 'right', minWidth: 95 },
+      { key: 'adjustedStock', label: 'Adjusted Stock', type: 'number', align: 'right', minWidth: 105 },
+      { key: 'status', label: 'Status', type: 'badge', align: 'center', minWidth: 130 },
+      { key: 'remark', label: 'Remark', type: 'text', align: 'left', weight: 1.4 },
+    ];
+
+    const rows = filteredVariations.map((v) => ({
+      code: v.productKey || v.localCode || v.bansalCode || v.barcode || '',
+      name: v.productName,
+      systemStock: v.currentSystemStock !== null ? v.currentSystemStock : '—',
+      physicalStock: v.physicalStock,
+      adjustment: v.adjustment > 0 ? `+${v.adjustment}` : `${v.adjustment}`,
+      adjustedStock: v.adjustedStock !== null ? v.adjustedStock : '—',
+      status:
+        v.computedStatus === 'needs_review'
+          ? 'Needs Review'
+          : v.computedStatus === 'missing_from_upload'
+          ? 'Missing in Upload'
+          : 'Active',
+      remark: v.remark || '—',
+    }));
+
+    return {
+      reportId: `stock_variations_${statusFilter}`,
+      title: 'Stock Variations & Physical Count Adjustments',
+      storeName: cleanStore,
+      salesPeriod: cleanPeriod,
+      generatedAt: formatReportTimestamp(),
+      activeFilters: statusFilter !== 'all' ? [`Status: ${statusLabels[statusFilter]}`] : undefined,
+      searchTerm: searchTerm.trim() || undefined,
+      summaryKPIs: [
+        { label: 'Filtered Variations', value: rows.length },
+        { label: 'Active in Stock', value: activeCount },
+        { label: 'Missing / Review', value: missingCount + reviewCount },
+      ],
+      totalCount: rows.length,
+      sections: [{ title: `Stock Variations (${statusLabels[statusFilter]})`, count: rows.length, columns: cols, rows }],
+    };
+  };
+
   return (
     <div className="space-y-4">
       {/* Header & Status KPI Strip */}
@@ -283,7 +350,7 @@ export const StockVariationsView: React.FC<StockVariationsViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {/* Search */}
             <div className="relative flex items-center bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1.5 w-full sm:w-64">
               <Search className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
@@ -300,6 +367,13 @@ export const StockVariationsView: React.FC<StockVariationsViewProps> = ({
                 </button>
               )}
             </div>
+
+            <ShareReportMenu
+              getPayload={buildSharePayload}
+              disabled={filteredVariations.length === 0}
+              isDarkMode={isDarkMode}
+              compact
+            />
 
             <button
               type="button"

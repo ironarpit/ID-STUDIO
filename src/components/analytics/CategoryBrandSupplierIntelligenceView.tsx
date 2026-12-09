@@ -40,12 +40,21 @@ import {
   Layers,
   ArrowUpRight,
   PieChart,
-  ClipboardCheck,
-  Copy
+  ClipboardCheck
 } from 'lucide-react';
 import { StockReportMeta } from '../../types';
 import { formatStandardStockProductsText, copyToClipboard } from '../../utils/copyUtils';
 import { formatCleanSalesPeriod } from '../../utils/fileParser';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  StockReportSection,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
+import { productToReportRow } from '../../utils/stockReportBuilders';
 
 interface CategoryBrandSupplierIntelligenceViewProps {
   products: Product[];
@@ -111,10 +120,9 @@ export const CategoryBrandSupplierIntelligenceView: React.FC<CategoryBrandSuppli
   const [drillDownProducts, setDrillDownProducts] = useState<Product[] | null>(null);
   const [drillDownSearch, setDrillDownSearch] = useState<string>('');
   const [drillDownPage, setDrillDownPage] = useState<number>(1);
-  const [drillDownCopyFeedback, setDrillDownCopyFeedback] = useState<string | null>(null);
 
-  const handleCopyDrillDown = async (filteredList: Product[]) => {
-    if (!filteredList || filteredList.length === 0) return;
+  const handleCopyDrillDown = async (filteredList: Product[]): Promise<boolean> => {
+    if (!filteredList || filteredList.length === 0) return false;
 
     const cleanPeriod = reportMeta?.reportPeriodText
       ? formatCleanSalesPeriod(reportMeta.reportPeriodText)
@@ -140,14 +148,7 @@ export const CategoryBrandSupplierIntelligenceView: React.FC<CategoryBrandSuppli
       analyticsMap,
     });
 
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setDrillDownCopyFeedback(`Copied ${filteredList.length} products`);
-      setTimeout(() => setDrillDownCopyFeedback(null), 2500);
-    } else {
-      setDrillDownCopyFeedback('Failed to copy');
-      setTimeout(() => setDrillDownCopyFeedback(null), 2500);
-    }
+    return copyToClipboard(text);
   };
 
   // Pagination for main tables
@@ -331,6 +332,239 @@ export const CategoryBrandSupplierIntelligenceView: React.FC<CategoryBrandSuppli
     setTablePage(1);
   };
 
+  const buildMainTabSharePayload = (): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName, reportMeta);
+    const cleanPeriod = formatReportPeriodClean(undefined, reportMeta);
+    const filtersList: string[] = [];
+    if (selectedMainCodes.length > 0) filtersList.push(`MainCode: ${selectedMainCodes.join(', ')}`);
+    if (selectedCategories.length > 0) filtersList.push(`Category: ${selectedCategories.join(', ')}`);
+    if (selectedBrands.length > 0) filtersList.push(`Brand: ${selectedBrands.join(', ')}`);
+    if (selectedSuppliers.length > 0) filtersList.push(`Supplier: ${selectedSuppliers.join(', ')}`);
+    if (selectedStockStatus !== 'all') filtersList.push(`Stock Status: ${selectedStockStatus}`);
+    if (selectedMovementStatus !== 'all') filtersList.push(`Velocity: ${selectedMovementStatus}`);
+
+    if (activeTab === 'category') {
+      const cols: StockReportColumn[] = [
+        { key: 'category', label: 'Category', type: 'text', align: 'left', weight: 2.2 },
+        { key: 'productCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 75 },
+        { key: 'closingStock', label: 'Stock Qty', type: 'number', align: 'right', minWidth: 95 },
+        { key: 'salesQuantity', label: 'Sales Qty', type: 'number', align: 'right', minWidth: 95 },
+        { key: 'salesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 130 },
+        { key: 'inventoryValue', label: 'Inventory Cost', type: 'currency', align: 'right', minWidth: 135 },
+        { key: 'deadStock', label: 'Dead SKUs', type: 'number', align: 'right', minWidth: 85 },
+        { key: 'outOfStock', label: 'OOS SKUs', type: 'number', align: 'right', minWidth: 85 },
+        { key: 'healthStatus', label: 'Health', type: 'badge', align: 'center', minWidth: 95 },
+      ];
+      return {
+        reportId: 'category_intelligence',
+        title: 'Category Performance Intelligence',
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: filtersList,
+        searchTerm: searchQuery.trim() || undefined,
+        summaryKPIs: [
+          { label: 'Categories', value: sortedCategories.length },
+          { label: 'Evaluated SKUs', value: filteredProducts.length.toLocaleString('en-IN') },
+        ],
+        totalCount: sortedCategories.length,
+        sections: [{ title: 'Category Breakdown', count: sortedCategories.length, columns: cols, rows: sortedCategories }],
+      };
+    }
+
+    if (activeTab === 'brand') {
+      const cols: StockReportColumn[] = [
+        { key: 'brand', label: 'Brand', type: 'text', align: 'left', weight: 2.2 },
+        { key: 'productCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 75 },
+        { key: 'closingStock', label: 'Stock Qty', type: 'number', align: 'right', minWidth: 95 },
+        { key: 'salesQuantity', label: 'Sales Qty', type: 'number', align: 'right', minWidth: 95 },
+        { key: 'salesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 130 },
+        { key: 'inventoryValue', label: 'Inventory Cost', type: 'currency', align: 'right', minWidth: 135 },
+        { key: 'deadStock', label: 'Dead SKUs', type: 'number', align: 'right', minWidth: 85 },
+        { key: 'outOfStock', label: 'OOS SKUs', type: 'number', align: 'right', minWidth: 85 },
+      ];
+      return {
+        reportId: 'brand_intelligence',
+        title: 'Brand Performance Intelligence',
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: filtersList,
+        searchTerm: searchQuery.trim() || undefined,
+        summaryKPIs: [
+          { label: 'Brands', value: sortedBrands.length },
+          { label: 'Evaluated SKUs', value: filteredProducts.length.toLocaleString('en-IN') },
+        ],
+        totalCount: sortedBrands.length,
+        sections: [{ title: 'Brand Breakdown', count: sortedBrands.length, columns: cols, rows: sortedBrands }],
+      };
+    }
+
+    if (activeTab === 'supplier') {
+      const cols: StockReportColumn[] = [
+        { key: 'supplierName', label: 'Supplier', type: 'text', align: 'left', weight: 2.2 },
+        { key: 'productCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 70 },
+        { key: 'salesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 125 },
+        { key: 'inventoryValue', label: 'Inventory Cost', type: 'currency', align: 'right', minWidth: 130 },
+        { key: 'replenishmentCount', label: 'Reorder SKUs', type: 'number', align: 'right', minWidth: 100 },
+        { key: 'criticalReplenishmentCount', label: 'Critical', type: 'number', align: 'right', minWidth: 80 },
+        { key: 'recommendedUnits', label: 'Reorder Units', type: 'number', align: 'right', minWidth: 105 },
+        { key: 'estimatedPurchaseValue', label: 'Est. Purchase', type: 'currency', align: 'right', minWidth: 130 },
+        { key: 'outOfStock', label: 'OOS', type: 'number', align: 'right', minWidth: 70 },
+      ];
+      return {
+        reportId: 'supplier_intelligence',
+        title: 'Supplier Performance & Replenishment Intelligence',
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: filtersList,
+        searchTerm: searchQuery.trim() || undefined,
+        summaryKPIs: [
+          { label: 'Suppliers', value: sortedSuppliers.length },
+          { label: 'Evaluated SKUs', value: filteredProducts.length.toLocaleString('en-IN') },
+        ],
+        totalCount: sortedSuppliers.length,
+        sections: [{ title: 'Supplier Audit Breakdown', count: sortedSuppliers.length, columns: cols, rows: sortedSuppliers }],
+      };
+    }
+
+    if (activeTab === 'comparison') {
+      const dataset = compGroup === 'category' ? categorySummaries : compGroup === 'brand' ? brandSummaries : supplierSummaries;
+      const nameKey = compGroup === 'category' ? 'category' : compGroup === 'brand' ? 'brand' : 'supplierName';
+      const sorted = [...dataset].sort((a: any, b: any) => (b[compMetric] || 0) - (a[compMetric] || 0));
+      const isCurrency = compMetric.toLowerCase().includes('value');
+      const cols: StockReportColumn[] = [
+        { key: 'name', label: compGroup.toUpperCase(), type: 'text', align: 'left', weight: 2.4 },
+        { key: 'productCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 80 },
+        { key: 'metricVal', label: compMetric.replace(/([A-Z])/g, ' $1').trim(), type: isCurrency ? 'currency' : 'number', align: 'right', minWidth: 145 },
+        { key: 'salesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 130 },
+        { key: 'inventoryValue', label: 'Inventory Cost', type: 'currency', align: 'right', minWidth: 135 },
+      ];
+      const rows = sorted.map((it: any) => ({
+        name: it[nameKey],
+        productCount: it.productCount || 0,
+        metricVal: it[compMetric] || 0,
+        salesValue: it.salesValue || 0,
+        inventoryValue: it.inventoryValue || 0,
+      }));
+      return {
+        reportId: `comparison_${compGroup}_${compMetric}`,
+        title: `Comparative Performance Ranking (${compGroup.toUpperCase()})`,
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: [...filtersList, `Ranked By: ${compMetric}`],
+        searchTerm: searchQuery.trim() || undefined,
+        totalCount: rows.length,
+        sections: [{ title: `Top ${compGroup} Entities`, count: rows.length, columns: cols, rows }],
+      };
+    }
+
+    if (activeTab === 'matrix') {
+      const cols: StockReportColumn[] = [
+        { key: 'quadrant', label: 'Quadrant', type: 'text', align: 'left', weight: 1.8 },
+        { key: 'description', label: 'Portfolio Profile', type: 'text', align: 'left', weight: 2.2 },
+        { key: 'count', label: 'SKUs', type: 'number', align: 'right', minWidth: 85 },
+        { key: 'totalInventoryValue', label: 'Inventory Cost', type: 'currency', align: 'right', minWidth: 140 },
+        { key: 'totalSalesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 140 },
+      ];
+      const quads = [matrixData.q1, matrixData.q2, matrixData.q3, matrixData.q4];
+      const rows = quads.map((q, i) => ({
+        quadrant: `Q${i + 1}: ${q.name}`,
+        description: q.description,
+        count: q.count,
+        totalInventoryValue: q.totalInventoryValue,
+        totalSalesValue: q.totalSalesValue,
+      }));
+      return {
+        reportId: 'sales_vs_inventory_matrix',
+        title: 'Sales vs Inventory Matrix (4-Quadrant Portfolio)',
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: filtersList,
+        searchTerm: searchQuery.trim() || undefined,
+        totalCount: rows.length,
+        sections: [{ title: 'Quadrant Summary', count: rows.length, columns: cols, rows }],
+      };
+    }
+
+    // money_tied_up
+    const blockedCols: StockReportColumn[] = [
+      { key: 'category', label: 'Category', type: 'text', align: 'left', weight: 2.2 },
+      { key: 'productCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 75 },
+      { key: 'inventoryValue', label: 'Total Inventory Cost', type: 'currency', align: 'right', minWidth: 145 },
+      { key: 'zeroSalesValue', label: 'Zero Sales Locked', type: 'currency', align: 'right', minWidth: 140 },
+      { key: 'deadStockValue', label: 'Dead Stock Value', type: 'currency', align: 'right', minWidth: 140 },
+      { key: 'blockedTotal', label: 'Total Blocked Capital', type: 'currency', align: 'right', minWidth: 150 },
+    ];
+    const blockedRows = [...categorySummaries]
+      .sort((a, b) => (b.deadStockValue + b.zeroSalesValue) - (a.deadStockValue + a.zeroSalesValue))
+      .map((c) => ({
+        category: c.category,
+        productCount: c.productCount,
+        inventoryValue: c.inventoryValue,
+        zeroSalesValue: c.zeroSalesValue,
+        deadStockValue: c.deadStockValue,
+        blockedTotal: c.deadStockValue + c.zeroSalesValue,
+      }));
+
+    const totalInvCost = filteredProducts.reduce((sum, p) => sum + (analyticsMap.get(p.id)?.inventoryValueCost || 0), 0);
+    const totalZeroVal = categorySummaries.reduce((sum, c) => sum + c.zeroSalesValue, 0);
+    const totalDeadVal = categorySummaries.reduce((sum, c) => sum + c.deadStockValue, 0);
+    const totalOverVal = categorySummaries.reduce((sum, c) => sum + c.overstockValue, 0);
+
+    return {
+      reportId: 'money_tied_up_audit',
+      title: 'Capital Blocked & Inventory Money Tied Up Audit',
+      storeName: cleanStore,
+      salesPeriod: cleanPeriod,
+      generatedAt: formatReportTimestamp(),
+      activeFilters: filtersList,
+      searchTerm: searchQuery.trim() || undefined,
+      summaryKPIs: [
+        { label: 'Total Inventory Value', value: `₹${Math.round(totalInvCost).toLocaleString('en-IN')}` },
+        { label: 'Zero Sales Locked', value: `₹${Math.round(totalZeroVal).toLocaleString('en-IN')}` },
+        { label: 'Dead Stock Value', value: `₹${Math.round(totalDeadVal).toLocaleString('en-IN')}` },
+        { label: 'Overstock Value', value: `₹${Math.round(totalOverVal).toLocaleString('en-IN')}` },
+      ],
+      totalCount: blockedRows.length,
+      sections: [{ title: 'Category Blocked Capital Breakdown', count: blockedRows.length, columns: blockedCols, rows: blockedRows }],
+    };
+  };
+
+  const buildDrillDownSharePayload = (filteredList: Product[]): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName, reportMeta);
+    const cleanPeriod = formatReportPeriodClean(undefined, reportMeta);
+    const cols: StockReportColumn[] = [
+      { key: 'code', label: 'Code', type: 'code', align: 'center', minWidth: 120 },
+      { key: 'name', label: 'Product Name', type: 'text', align: 'left', weight: 2.6 },
+      { key: 'brand', label: 'Brand', type: 'text', align: 'left', weight: 1.2 },
+      { key: 'stock', label: 'Stock', type: 'number', align: 'right', minWidth: 85 },
+      { key: 'salesCount', label: 'Sales', type: 'number', align: 'right', minWidth: 85 },
+      { key: 'costPrice', label: 'Cost Price', type: 'currency', align: 'right', minWidth: 110 },
+      { key: 'retailPrice', label: 'Retail Price', type: 'currency', align: 'right', minWidth: 110 },
+      { key: 'inventoryValueCost', label: 'Inv. Cost Value', type: 'currency', align: 'right', minWidth: 135 },
+    ];
+    const rows = filteredList.map((p) => productToReportRow(p, analyticsMap));
+    const totalCostVal = rows.reduce((s, r) => s + (Number(r.inventoryValueCost) || 0), 0);
+    return {
+      reportId: 'intelligence_drilldown',
+      title: drillDownTitle || 'Product Drill-Down',
+      storeName: cleanStore,
+      salesPeriod: cleanPeriod,
+      generatedAt: formatReportTimestamp(),
+      searchTerm: drillDownSearch.trim() || undefined,
+      summaryKPIs: [
+        { label: 'Products', value: rows.length.toLocaleString('en-IN') },
+        { label: 'Inventory Cost', value: `₹${Math.round(totalCostVal).toLocaleString('en-IN')}` },
+      ],
+      totalCount: rows.length,
+      sections: [{ title: drillDownTitle || 'Matching Products', count: rows.length, columns: cols, rows }],
+    };
+  };
+
   return (
     <div className="space-y-4">
       {/* Module Title Header */}
@@ -343,6 +577,12 @@ export const CategoryBrandSupplierIntelligenceView: React.FC<CategoryBrandSuppli
             <span className="text-xs font-bold text-slate-400">
               {filteredProducts.length.toLocaleString('en-IN')} SKUs Evaluated
             </span>
+            <ShareReportMenu
+              getPayload={buildMainTabSharePayload}
+              disabled={filteredProducts.length === 0}
+              isDarkMode={isDarkMode}
+              compact
+            />
             {onStartFloorAudit && (
               <button
                 type="button"
@@ -1480,30 +1720,19 @@ export const CategoryBrandSupplierIntelligenceView: React.FC<CategoryBrandSuppli
               </div>
 
               {(() => {
-                const searchFilteredCount = drillDownProducts.filter((p) => {
+                const searchFiltered = drillDownProducts.filter((p) => {
                   if (!drillDownSearch.trim()) return true;
                   const q = drillDownSearch.toLowerCase().trim();
                   return p.name.toLowerCase().includes(q) || (p.barcode && p.barcode.toLowerCase().includes(q));
-                }).length;
+                });
 
                 return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const searchFiltered = drillDownProducts.filter((p) => {
-                        if (!drillDownSearch.trim()) return true;
-                        const q = drillDownSearch.toLowerCase().trim();
-                        return p.name.toLowerCase().includes(q) || (p.barcode && p.barcode.toLowerCase().includes(q));
-                      });
-                      handleCopyDrillDown(searchFiltered);
-                    }}
-                    disabled={searchFilteredCount === 0}
-                    className="flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-2xs transition-all active:scale-95 cursor-pointer shrink-0"
-                    title={`Copy ${searchFilteredCount} filtered products`}
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{drillDownCopyFeedback || `COPY FILTERED PRODUCTS (${searchFilteredCount})`}</span>
-                  </button>
+                  <ShareReportMenu
+                    getPayload={() => buildDrillDownSharePayload(searchFiltered)}
+                    onCopyWhatsApp={() => handleCopyDrillDown(searchFiltered)}
+                    disabled={searchFiltered.length === 0}
+                    isDarkMode={isDarkMode}
+                  />
                 );
               })()}
             </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, ComputedProductAnalytics, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AuditType, StockReportMeta } from '../../types';
 import { AnalyticsTable } from './AnalyticsTable';
 import { cleanDateOnly } from '../../utils/fileParser';
 import { AlertOctagon, Boxes, Coins, Tag } from 'lucide-react';
@@ -10,6 +10,8 @@ interface DeadStockViewProps {
   onSelectProduct: (p: Product) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const DeadStockView: React.FC<DeadStockViewProps> = ({
@@ -17,7 +19,9 @@ export const DeadStockView: React.FC<DeadStockViewProps> = ({
   analyticsMap,
   onSelectProduct,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName
 }) => {
   const deadProducts = React.useMemo(() => {
     const list = products.filter((p) => {
@@ -93,6 +97,7 @@ export const DeadStockView: React.FC<DeadStockViewProps> = ({
       </div>
 
       <AnalyticsTable
+        reportId="dead_stock"
         title="Dead Stock Analysis"
         description="Products with positive stock balance but zero reported sales — ranked by highest inventory value"
         products={deadProducts}
@@ -100,6 +105,8 @@ export const DeadStockView: React.FC<DeadStockViewProps> = ({
         onSelectProduct={onSelectProduct}
         onStartFloorAudit={onStartFloorAudit ? (prods) => onStartFloorAudit('Dead Stock Floor Audit', 'dead_stock', prods) : undefined}
         isDarkMode={isDarkMode}
+        reportMeta={reportMeta}
+        storeName={storeName}
         extraColumns={[
           {
             key: 'lastPurchaseDate',

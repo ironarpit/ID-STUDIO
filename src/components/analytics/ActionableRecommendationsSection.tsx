@@ -1,20 +1,31 @@
 import React from 'react';
 import { Sparkles, ArrowRight, Lightbulb } from 'lucide-react';
-import { Product, ComputedProductAnalytics, AnalyticsViewType } from '../../types';
+import { Product, ComputedProductAnalytics, AnalyticsViewType, StockReportMeta } from '../../types';
 import { computeActionableRecommendations } from '../../utils/analytics';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 
 interface ActionableRecommendationsSectionProps {
   products: Product[];
   analyticsMap: Map<string, ComputedProductAnalytics>;
   onSelectView: (view: AnalyticsViewType) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export const ActionableRecommendationsSection: React.FC<ActionableRecommendationsSectionProps> = ({
   products,
   analyticsMap,
   onSelectView,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   const recommendations = React.useMemo(() => {
     return computeActionableRecommendations(products, analyticsMap);
@@ -24,9 +35,41 @@ export const ActionableRecommendationsSection: React.FC<ActionableRecommendation
     return null;
   }
 
+  const buildSharePayload = (): StockReportPayload => {
+    const rows = recommendations.map((r) => ({
+      title: r.title,
+      impactType: r.impactType.toUpperCase(),
+      count: r.count || 0,
+      value: r.value || 0,
+      text: r.text,
+    }));
+    return {
+      reportId: 'actionable_recommendations',
+      title: 'Actionable Recommendations',
+      storeName: normalizeStoreName(storeName, reportMeta),
+      salesPeriod: formatReportPeriodClean(undefined, reportMeta),
+      generatedAt: formatReportTimestamp(),
+      totalCount: rows.length,
+      sections: [
+        {
+          title: 'Prioritized Store Recommendations',
+          count: rows.length,
+          columns: [
+            { key: 'title', label: 'Recommendation', type: 'text', align: 'left', weight: 1.8 },
+            { key: 'impactType', label: 'Priority', type: 'badge', align: 'center', minWidth: 100 },
+            { key: 'count', label: 'SKUs', type: 'number', align: 'right', minWidth: 80 },
+            { key: 'value', label: 'Value Impact', type: 'currency', align: 'right', minWidth: 130 },
+            { key: 'text', label: 'Action Detail', type: 'text', align: 'left', weight: 2.5 },
+          ],
+          rows,
+        },
+      ],
+    };
+  };
+
   return (
     <div className={`p-3.5 sm:p-4 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-800'} shadow-xs space-y-3`}>
-      <div className="flex items-center justify-between border-b pb-2 border-slate-100 dark:border-slate-800">
+      <div className="flex items-center justify-between gap-2 border-b pb-2 border-slate-100 dark:border-slate-800">
         <div className="flex items-center gap-1.5 min-w-0">
           <div className="p-1 rounded-md bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400 border border-amber-200 dark:border-amber-800 shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
@@ -40,6 +83,12 @@ export const ActionableRecommendationsSection: React.FC<ActionableRecommendation
             </p>
           </div>
         </div>
+        <ShareReportMenu
+          getPayload={buildSharePayload}
+          disabled={recommendations.length === 0}
+          isDarkMode={isDarkMode}
+          compact
+        />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">

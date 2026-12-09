@@ -32,6 +32,15 @@ import {
   ChevronLeft,
   X
 } from 'lucide-react';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  StockReportSection,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
 
 interface ReplenishmentViewProps {
   products: Product[];
@@ -39,6 +48,7 @@ interface ReplenishmentViewProps {
   onSelectProduct: (product: Product) => void;
   isDarkMode: boolean;
   reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 export interface ReplenishmentItem {
@@ -68,7 +78,8 @@ export const ReplenishmentView: React.FC<ReplenishmentViewProps> = ({
   analyticsMap,
   onSelectProduct,
   isDarkMode,
-  reportMeta
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   // Manager Configurable Planning Parameters
   const [targetDays, setTargetDays] = useState<number>(30);
@@ -456,6 +467,174 @@ export const ReplenishmentView: React.FC<ReplenishmentViewProps> = ({
     setMaxStockDays(60);
   };
 
+  const buildSharePayload = (): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName, reportMeta);
+    const cleanPeriod = formatReportPeriodClean(undefined, reportMeta);
+    const filtersList: string[] = [
+      `Plan: Target ${targetDays}d | Lead ${leadTimeDays}d | Safety ${safetyStockDays}d | Max ${maxStockDays}d`
+    ];
+    if (selectedMainCodes.length > 0) filtersList.push(`MainCode: ${selectedMainCodes.join(', ')}`);
+    if (selectedCategories.length > 0) filtersList.push(`Category: ${selectedCategories.join(', ')}`);
+    if (selectedSuppliers.length > 0) filtersList.push(`Supplier: ${selectedSuppliers.join(', ')}`);
+    if (selectedPriority !== 'all') filtersList.push(`Priority: ${selectedPriority}`);
+    if (selectedStatus !== 'all') filtersList.push(`Status: ${selectedStatus}`);
+    if (showWatchlistOnly) filtersList.push(`Watchlist Only (${watchlist.size})`);
+
+    const tabLabelMap: Record<typeof activeTab, string> = {
+      all: 'Replenishment & Stock Planning — All Recommendations',
+      out_of_stock_sales: 'Replenishment — Out of Stock with Active Sales',
+      fast_low: 'Replenishment — Fast Moving Low Stock',
+      stockout_risk: 'Replenishment — Stockout Risk (< Lead Time)',
+      supplier: 'Replenishment — Purchase Planning by Supplier',
+      category: 'Replenishment — Category Allocation Summary',
+    };
+
+    const summaryKPIs = [
+      { label: 'SKUs Needing Order', value: summary.totalNeedingReplenishment.toLocaleString('en-IN') },
+      { label: 'Critical Priority', value: summary.criticalCount.toLocaleString('en-IN') },
+      { label: 'Est. Order Units', value: summary.totalRecUnits.toLocaleString('en-IN') },
+      { label: 'Est. Purchase Cost', value: `₹${Math.round(summary.totalRecValue).toLocaleString('en-IN')}` },
+    ];
+
+    if (activeTab === 'supplier') {
+      const cols: StockReportColumn[] = [
+        { key: 'supplier', label: 'Supplier', type: 'text', align: 'left', weight: 2.2 },
+        { key: 'skuCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 70 },
+        { key: 'criticalCount', label: 'Critical', type: 'number', align: 'right', minWidth: 80 },
+        { key: 'highCount', label: 'High', type: 'number', align: 'right', minWidth: 70 },
+        { key: 'totalUnits', label: 'Order Units', type: 'number', align: 'right', minWidth: 105 },
+        { key: 'totalCost', label: 'Est. Cost', type: 'currency', align: 'right', minWidth: 130 },
+      ];
+      const rows = supplierGroups.map((sg) => ({
+        supplier: sg.supplier,
+        skuCount: sg.items.length,
+        criticalCount: sg.criticalCount,
+        highCount: sg.highCount,
+        totalUnits: sg.totalUnits,
+        totalCost: sg.totalCost,
+      }));
+      return {
+        reportId: 'replenishment_supplier',
+        title: tabLabelMap.supplier,
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: filtersList,
+        summaryKPIs,
+        totalCount: rows.length,
+        sections: [{ title: 'Supplier Purchase Orders', count: rows.length, columns: cols, rows, emptyMessage: 'No suppliers have pending replenishment orders.' }],
+      };
+    }
+
+    if (activeTab === 'category') {
+      const cols: StockReportColumn[] = [
+        { key: 'category', label: 'Category', type: 'text', align: 'left', weight: 2.2 },
+        { key: 'skuCount', label: 'SKUs', type: 'number', align: 'right', minWidth: 75 },
+        { key: 'criticalCount', label: 'Critical', type: 'number', align: 'right', minWidth: 85 },
+        { key: 'totalUnits', label: 'Recommended Order', type: 'number', align: 'right', minWidth: 135 },
+        { key: 'totalCost', label: 'Est. Cost', type: 'currency', align: 'right', minWidth: 135 },
+      ];
+      const rows = categoryGroups.map((cg) => ({
+        category: cg.category,
+        skuCount: cg.items.length,
+        criticalCount: cg.criticalCount,
+        totalUnits: cg.totalUnits,
+        totalCost: cg.totalCost,
+      }));
+      return {
+        reportId: 'replenishment_category',
+        title: tabLabelMap.category,
+        storeName: cleanStore,
+        salesPeriod: cleanPeriod,
+        generatedAt: formatReportTimestamp(),
+        activeFilters: filtersList,
+        summaryKPIs,
+        totalCount: rows.length,
+        sections: [{ title: 'Category Replenishment Summary', count: rows.length, columns: cols, rows, emptyMessage: 'No categories have pending replenishment orders.' }],
+      };
+    }
+
+    const itemCols: StockReportColumn[] = [
+      { key: 'code', label: 'Code', type: 'code', align: 'center', minWidth: 115 },
+      { key: 'name', label: 'Product Name', type: 'text', align: 'left', weight: 2.6 },
+      { key: 'category', label: 'Category', type: 'text', align: 'left', weight: 1.1 },
+      { key: 'supplier', label: 'Supplier', type: 'text', align: 'left', weight: 1.2 },
+      { key: 'stock', label: 'Stock', type: 'number', align: 'right', minWidth: 76 },
+      { key: 'salesCount', label: 'Sales', type: 'number', align: 'right', minWidth: 76 },
+      { key: 'avgDailySales', label: 'Avg/Day', type: 'number', align: 'right', minWidth: 82 },
+      { key: 'daysCover', label: 'Cover(d)', type: 'text', align: 'center', minWidth: 82 },
+      { key: 'targetStock', label: 'Target', type: 'number', align: 'right', minWidth: 78 },
+      { key: 'recommendedOrder', label: 'Rec Order', type: 'number', align: 'right', minWidth: 92 },
+      { key: 'estCostValue', label: 'Est. Cost', type: 'currency', align: 'right', minWidth: 118 },
+      { key: 'status', label: 'Status', type: 'badge', align: 'center', minWidth: 112 },
+    ];
+
+    const mapItemRow = (it: ReplenishmentItem) => ({
+      code: it.product.localCode || it.product.bansalCode || it.product.code || it.product.barcode || '',
+      name: it.product.name,
+      category: it.category,
+      supplier: it.supplier,
+      stock: it.product.stock ?? 0,
+      salesCount: it.product.salesCount ?? 0,
+      avgDailySales: Number(it.avgDailySales.toFixed(2)),
+      daysCover: it.avgDailySales === 0 ? 'N/A' : it.daysCover >= 9000 ? '999+' : `${it.daysCover.toFixed(0)}d`,
+      targetStock: it.targetStock,
+      recommendedOrder: it.recommendedOrder,
+      estCostValue: it.estCostValue !== null ? it.estCostValue : 'Rate Unavail.',
+      status: it.status,
+    });
+
+    const priorities: Array<{ key: ReplenishmentItem['priority']; label: string }> = [
+      { key: 'CRITICAL', label: 'Critical Priority — Immediate Reorder' },
+      { key: 'HIGH', label: 'High Priority — Fast / Stockout Risk' },
+      { key: 'MEDIUM', label: 'Medium Priority — Low Stock' },
+      { key: 'LOW', label: 'Low Priority — Approaching Reorder Pt' },
+      { key: 'NO ACTION', label: 'No Action / Sufficient Stock' },
+    ];
+
+    const sections: StockReportSection[] = priorities
+      .map((grp) => {
+        const groupRows = filteredItems.filter((it) => it.priority === grp.key).map(mapItemRow);
+        return {
+          title: grp.label,
+          count: groupRows.length,
+          columns: itemCols,
+          rows: groupRows,
+        };
+      })
+      .filter((s) => s.rows.length > 0);
+
+    if (sections.length === 0) {
+      sections.push({
+        title: 'Replenishment Recommendations',
+        count: 0,
+        columns: itemCols,
+        rows: [],
+        emptyMessage: 'No products match the active replenishment filters.',
+      });
+    }
+
+    return {
+      reportId: `replenishment_${activeTab}`,
+      title: tabLabelMap[activeTab],
+      storeName: cleanStore,
+      salesPeriod: cleanPeriod,
+      generatedAt: formatReportTimestamp(),
+      activeFilters: filtersList,
+      searchTerm: searchQuery.trim() || undefined,
+      summaryKPIs,
+      totalCount: filteredItems.length,
+      sections,
+    };
+  };
+
+  const shareDisabled =
+    activeTab === 'supplier'
+      ? supplierGroups.length === 0
+      : activeTab === 'category'
+      ? categoryGroups.length === 0
+      : filteredItems.length === 0;
+
   return (
     <div className="space-y-5">
       {/* SECTION HEADER & MANAGER CONTROLS TOGGLE */}
@@ -478,19 +657,27 @@ export const ReplenishmentView: React.FC<ReplenishmentViewProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={() => setShowControls(!showControls)}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-              showControls
-                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                : isDarkMode
-                ? 'bg-slate-700 border-slate-600 text-slate-200 hover:bg-slate-600'
-                : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-            <span>Manager Planning Controls</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <ShareReportMenu
+              getPayload={buildSharePayload}
+              disabled={shareDisabled}
+              isDarkMode={isDarkMode}
+            />
+
+            <button
+              onClick={() => setShowControls(!showControls)}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                showControls
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : isDarkMode
+                  ? 'bg-slate-700 border-slate-600 text-slate-200 hover:bg-slate-600'
+                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Manager Planning Controls</span>
+            </button>
+          </div>
         </div>
 
         {/* EXPANDABLE MANAGER CONTROLS PANEL */}

@@ -21,15 +21,19 @@ import {
   Layers, 
   ArrowRight
 } from 'lucide-react';
-import { Product, ComputedProductAnalytics, AnalyticsViewType } from '../../types';
+import { Product, ComputedProductAnalytics, AnalyticsViewType, StockReportMeta } from '../../types';
 import {
   computeCategorySummaries
 } from '../../utils/analytics';
 import { DetailedDiagramsModal } from './DetailedDiagramsModal';
+import { ShareReportMenu } from './ShareReportMenu';
+import { StockReportPayload, normalizeStoreName } from '../../utils/stockReportTypes';
 
 export interface RetailChartsProps {
   products: Product[];
   analyticsMap: Map<string, ComputedProductAnalytics>;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
   isDarkMode?: boolean;
   onInspectProducts?: (products: Product[], title: string) => void;
   onSelectView?: (view: AnalyticsViewType) => void;
@@ -38,6 +42,8 @@ export interface RetailChartsProps {
 export function RetailCharts({
   products,
   analyticsMap,
+  reportMeta,
+  storeName = 'PATAN',
   isDarkMode,
   onInspectProducts = () => {},
   onSelectView = (_view: AnalyticsViewType) => {}
@@ -113,6 +119,72 @@ export function RetailCharts({
     }
   };
 
+  const buildSharePayload = (): StockReportPayload => ({
+    reportId: 'analytics_at_a_glance',
+    title: 'Analytics at a Glance',
+    subtitle: 'Category capital allocation, ABC Pareto revenue, and stock health portfolio',
+    storeName: normalizeStoreName(storeName),
+    salesPeriod: reportMeta?.reportPeriodText || null,
+    scope: 'Dashboard Visual Summary',
+    totalCount: categoryData.length + abcDistribution.length + healthDistribution.length,
+    summaryKPIs: [
+      { label: 'Total SKUs', value: products.length.toLocaleString('en-IN') },
+      { label: 'Top Categories', value: categoryData.length },
+      { label: 'Class A SKUs', value: `${abcDistribution[0]?.value ?? 0} (${abcDistribution[0]?.pct ?? 0}%)` },
+      { label: 'Healthy Stock', value: `${healthDistribution[0]?.pct ?? 0}%` },
+    ],
+    sections: [
+      {
+        title: 'Inventory Value by Top Categories',
+        count: categoryData.length,
+        columns: [
+          { key: 'category', label: 'Category', type: 'text', weight: 2.0 },
+          { key: 'productCount', label: 'SKUs', type: 'number' },
+          { key: 'closingStock', label: 'Stock Units', type: 'number' },
+          { key: 'inventoryValue', label: 'Cost Value (₹)', type: 'currency' },
+          { key: 'salesValue', label: 'Sales Value (₹)', type: 'currency' },
+          { key: 'margin', label: 'Margin %', type: 'percent' },
+        ],
+        rows: categoryData.map((c) => ({
+          category: c.category,
+          productCount: c.productCount || 0,
+          closingStock: c.closingStock || 0,
+          inventoryValue: c.inventoryValue || 0,
+          salesValue: c.salesValue || 0,
+          margin: c.margin || 0,
+        })),
+      },
+      {
+        title: 'ABC Revenue Classification',
+        count: abcDistribution.length,
+        columns: [
+          { key: 'name', label: 'Class', type: 'text', weight: 2.2 },
+          { key: 'value', label: 'SKUs', type: 'number' },
+          { key: 'pct', label: 'Share %', type: 'percent' },
+        ],
+        rows: abcDistribution.map((item) => ({
+          name: item.name,
+          value: item.value,
+          pct: item.pct,
+        })),
+      },
+      {
+        title: 'Stock Health Condition',
+        count: healthDistribution.length,
+        columns: [
+          { key: 'name', label: 'Condition', type: 'text', weight: 2.2 },
+          { key: 'value', label: 'SKUs', type: 'number' },
+          { key: 'pct', label: 'Share %', type: 'percent' },
+        ],
+        rows: healthDistribution.map((item) => ({
+          name: item.name,
+          value: item.value,
+          pct: item.pct,
+        })),
+      },
+    ],
+  });
+
   return (
     <div className="space-y-3">
       {/* Section Header with Clean Action Controls */}
@@ -157,6 +229,12 @@ export function RetailCharts({
             <Maximize2 className="w-3 h-3" />
             <span>Detailed Diagrams</span>
           </button>
+          <ShareReportMenu
+            getPayload={buildSharePayload}
+            compact
+            isDarkMode={isDarkMode}
+            disabled={!hasData}
+          />
         </div>
       </div>
 
@@ -372,6 +450,8 @@ export function RetailCharts({
         analyticsMap={analyticsMap}
         initialTab={modalTab}
         onInspectProducts={onInspectProducts}
+        reportMeta={reportMeta}
+        storeName={storeName}
         isDarkMode={isDarkMode}
       />
     </div>

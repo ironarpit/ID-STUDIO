@@ -172,6 +172,14 @@ export default function App() {
   const selectedStoreId = 'store_1';
   const [storesList, setStoresList] = useState<StoreInfo[]>([]);
   const [uploadStoreTarget, setUploadStoreTarget] = useState<{ id: string; name: string } | null>(null);
+  const activeStoreName = useMemo(() => {
+    const found = storesList.find((s) => s.id === selectedStoreId);
+    const raw = found?.name?.trim();
+    if (!raw || raw.toLowerCase() === 'store 1' || raw.toLowerCase() === 'store_1') {
+      return 'PATAN';
+    }
+    return raw;
+  }, [storesList, selectedStoreId]);
 
   // Navigation & Theme
   const [appMode, setAppMode] = useState<AppMode>('stock_iq');
@@ -2121,6 +2129,7 @@ export default function App() {
                 products={effectiveProducts}
                 analyticsMap={analyticsMap}
                 reportMeta={reportMeta}
+                storeName={activeStoreName}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onInspectProducts={() => setIsTableOpen(true)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
@@ -2135,6 +2144,7 @@ export default function App() {
                 onSelectProduct={(p) => setInspectProduct(p)}
                 isDarkMode={isDarkMode}
                 reportMeta={reportMeta}
+                storeName={activeStoreName}
               />
             )}
 
@@ -2144,6 +2154,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2154,6 +2166,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2164,6 +2178,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2174,6 +2190,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2184,6 +2202,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2194,6 +2214,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2204,6 +2226,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2214,6 +2238,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2225,6 +2251,8 @@ export default function App() {
                 initialTab="category"
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2236,6 +2264,8 @@ export default function App() {
                 initialTab="brand"
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2247,6 +2277,8 @@ export default function App() {
                 initialTab="supplier"
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2257,6 +2289,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2267,6 +2301,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2277,6 +2313,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2287,6 +2325,8 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2296,6 +2336,8 @@ export default function App() {
     products={effectiveProducts}
     analyticsMap={analyticsMap}
     onSelectProduct={(p) => setInspectProduct(p)}
+    reportMeta={reportMeta}
+    storeName={activeStoreName}
     isDarkMode={isDarkMode}
   />
 )}
@@ -2308,6 +2350,9 @@ export default function App() {
                 analyticsMap={analyticsMap}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onStartFloorAudit={(prods) => handleStartAuditFromAnalytics('Full Catalog Floor Audit', 'random', prods)}
+                reportId="all_products"
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2317,6 +2362,7 @@ export default function App() {
                 products={effectiveProducts}
                 analyticsMap={analyticsMap}
                 reportMeta={reportMeta}
+                storeName={activeStoreName}
                 onSelectProduct={(p) => setInspectProduct(p)}
                 isDarkMode={isDarkMode}
               />
@@ -2329,6 +2375,8 @@ export default function App() {
                 onSelectProduct={(p) => setInspectProduct(p)}
                 onSelectView={handleNavigateView}
                 onStartFloorAudit={handleStartAuditFromAnalytics}
+                reportMeta={reportMeta}
+                storeName={activeStoreName}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -2836,7 +2884,7 @@ export default function App() {
           }}
           onStartFloorAudit={handleStartAuditFromAnalytics}
           reportMeta={reportMeta}
-          storeName="PATAN"
+          storeName={activeStoreName}
         />
       )}
 

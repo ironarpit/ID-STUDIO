@@ -1,10 +1,19 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Trophy, ArrowUpRight, Eye, Layers, Tags, X, ClipboardCheck } from 'lucide-react';
-import { Product, ComputedProductAnalytics, AnalyticsViewType, AuditType } from '../../types';
+import { Product, ComputedProductAnalytics, AnalyticsViewType, AuditType, StockReportMeta } from '../../types';
 import { getProductBrand } from '../../utils/analytics';
 import { getUniqueMainCodes, matchesMainCodeFilter, deriveCategoriesFromProducts, matchesCategoryFilter, getValidSelectedCategories } from '../../utils/mainCode';
 import { MultiSelectDropdown } from '../MultiSelectDropdown';
 import { computeLinkedClassificationOptions } from '../../utils/linkedFilters';
+import { ShareReportMenu } from './ShareReportMenu';
+import {
+  StockReportColumn,
+  StockReportPayload,
+  formatReportPeriodClean,
+  formatReportTimestamp,
+  normalizeStoreName,
+} from '../../utils/stockReportTypes';
+import { productToReportRow } from '../../utils/stockReportBuilders';
 
 interface TopSalesSectionProps {
   products: Product[];
@@ -13,6 +22,8 @@ interface TopSalesSectionProps {
   onSelectView: (view: AnalyticsViewType) => void;
   onStartFloorAudit?: (title: string, type: AuditType, products: Product[]) => void;
   isDarkMode?: boolean;
+  reportMeta?: StockReportMeta | null;
+  storeName?: string;
 }
 
 type TabType = 'qty' | 'salesValue' | 'inventoryValue' | 'retailValue' | 'margin';
@@ -23,7 +34,9 @@ export const TopSalesSection: React.FC<TopSalesSectionProps> = ({
   onSelectProduct,
   onSelectView,
   onStartFloorAudit,
-  isDarkMode
+  isDarkMode,
+  reportMeta,
+  storeName = 'PATAN'
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('salesValue');
   const [selectedMainCodes, setSelectedMainCodes] = useState<string[]>([]);
@@ -99,6 +112,60 @@ export const TopSalesSection: React.FC<TopSalesSectionProps> = ({
     return list.slice(0, 100);
   }, [filteredBaseProducts, analyticsMap, activeTab]);
 
+  const buildSharePayload = (): StockReportPayload => {
+    const cleanStore = normalizeStoreName(storeName, reportMeta);
+    const cleanPeriod = formatReportPeriodClean(undefined, reportMeta);
+    const filtersList: string[] = [];
+    if (selectedMainCodes.length > 0) filtersList.push(`MainCode: ${selectedMainCodes.join(', ')}`);
+    if (selectedCategories.length > 0) filtersList.push(`Category: ${selectedCategories.join(', ')}`);
+
+    const tabTitles: Record<TabType, string> = {
+      salesValue: 'Top 100 Products — By Sales Value',
+      qty: 'Top 100 Products — By Sales Qty',
+      inventoryValue: 'Top 100 Products — By Inventory Cost Value',
+      retailValue: 'Top 100 Products — By Retail Stock Value',
+      margin: 'Top 100 Products — By Profit Margin',
+    };
+
+    const cols: StockReportColumn[] = [
+      { key: 'rank', label: 'Rank', type: 'number', align: 'center', minWidth: 64 },
+      { key: 'code', label: 'Code', type: 'code', align: 'center', minWidth: 115 },
+      { key: 'name', label: 'Product Name', type: 'text', align: 'left', weight: 2.6 },
+      { key: 'category', label: 'Category', type: 'text', align: 'left', weight: 1.1 },
+      { key: 'brand', label: 'Brand', type: 'text', align: 'left', weight: 1.1 },
+      { key: 'stock', label: 'Stock', type: 'number', align: 'right', minWidth: 78 },
+      { key: 'salesCount', label: 'Sales Qty', type: 'number', align: 'right', minWidth: 85 },
+      { key: 'salesValue', label: 'Sales Value', type: 'currency', align: 'right', minWidth: 125 },
+      { key: 'inventoryValueCost', label: 'Inv. Cost Value', type: 'currency', align: 'right', minWidth: 130 },
+      { key: 'retailPrice', label: 'Retail Price', type: 'currency', align: 'right', minWidth: 110 },
+      { key: 'marginAmount', label: 'Margin Value', type: 'currency', align: 'right', minWidth: 120 },
+    ];
+
+    const rows = topProducts.map((p, idx) => ({
+      ...productToReportRow(p, analyticsMap),
+      rank: idx + 1,
+    }));
+
+    const totalSalesVal = rows.reduce((s, r) => s + (Number(r.salesValue) || 0), 0);
+    const totalInvVal = rows.reduce((s, r) => s + (Number(r.inventoryValueCost) || 0), 0);
+
+    return {
+      reportId: `top_100_${activeTab}`,
+      title: tabTitles[activeTab],
+      storeName: cleanStore,
+      salesPeriod: cleanPeriod,
+      generatedAt: formatReportTimestamp(),
+      activeFilters: filtersList,
+      summaryKPIs: [
+        { label: 'Ranked SKUs', value: rows.length },
+        { label: 'Top Sales Value', value: `₹${Math.round(totalSalesVal).toLocaleString('en-IN')}` },
+        { label: 'Top Inventory Value', value: `₹${Math.round(totalInvVal).toLocaleString('en-IN')}` },
+      ],
+      totalCount: rows.length,
+      sections: [{ title: tabTitles[activeTab], count: rows.length, columns: cols, rows }],
+    };
+  };
+
   return (
     <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'} shadow-2xs space-y-4`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3 border-slate-100 dark:border-slate-700">
@@ -114,7 +181,14 @@ export const TopSalesSection: React.FC<TopSalesSectionProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <ShareReportMenu
+            getPayload={buildSharePayload}
+            disabled={topProducts.length === 0}
+            isDarkMode={isDarkMode}
+            compact
+          />
+
           {onStartFloorAudit && (
             <button
               type="button"
