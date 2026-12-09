@@ -263,7 +263,7 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
       {/* Header */}
       <div
         className={`p-4 sm:p-5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         <div className="space-y-1 min-w-0">
@@ -311,7 +311,7 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
           <div
             key={kpi.label}
             className={`p-3.5 sm:p-4 rounded-xl border ${
-              isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
             }`}
           >
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
@@ -330,7 +330,7 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
       {/* Recent Campaigns */}
       <div
         className={`rounded-xl border overflow-hidden ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">

@@ -264,8 +264,8 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
 
   if (snapshot.screen === 'checking') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 px-4">
-        <p className="text-xs font-semibold tracking-[0.25em] uppercase text-slate-500 dark:text-slate-400">
+      <div className="min-h-screen flex items-center justify-center bg-[#F1F3F5] dark:bg-[#0B0F19] text-[#171D2A] dark:text-[#F8FAFC] px-4">
+        <p className="text-xs font-semibold tracking-[0.25em] uppercase text-[#64748B] dark:text-[#CBD5E1]">
           ID STUDIO
         </p>
       </div>

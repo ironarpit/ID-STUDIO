@@ -470,19 +470,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Main Sidebar Drawer */}
       <aside
-        className={`fixed lg:static top-0 left-0 bottom-0 z-50 flex flex-col transition-all duration-200 border-r ${
-          isDarkMode
-            ? 'bg-slate-900 border-slate-800 text-slate-100'
-            : 'bg-white border-slate-200 text-slate-800'
-        } ${isCollapsed ? 'lg:w-16' : 'lg:w-64'} ${
+        className={`id-nav-surface fixed lg:static top-0 left-0 bottom-0 z-50 flex flex-col transition-all duration-200 border-r bg-[#171D2A] border-[#334155] text-[#F8FAFC] ${
+          isCollapsed ? 'lg:w-16' : 'lg:w-64'
+        } ${
           isMobileOpen ? 'translate-x-0 w-80 max-w-[85vw] pt-safe pb-safe' : '-translate-x-full lg:translate-x-0'
         } h-full select-none shrink-0 overflow-hidden shadow-lg lg:shadow-none`}
       >
         {/* Mobile Header */}
         {isMobileOpen && (
-          <div className={`p-3.5 flex items-center justify-between border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-100'} lg:hidden`}>
+          <div className="p-3.5 flex items-center justify-between border-b border-[#334155] lg:hidden">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 shadow-2xs flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-xl overflow-hidden border border-[#334155] bg-[#0B0F19] shadow-2xs flex items-center justify-center shrink-0">
                 <img 
                   src={idStudioIcon} 
                   alt="ID STUDIO" 
@@ -491,13 +489,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
               </div>
               <div>
-                <span className="font-bold text-sm text-slate-900 dark:text-white">ID STUDIO</span>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-none">Greer Genius</p>
+                <span className="font-bold text-sm text-[#F8FAFC]">ID STUDIO</span>
+                <p className="text-[10px] text-[#CBD5E1] leading-none">Greer Genius</p>
               </div>
             </div>
             <button
               onClick={onCloseMobile}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-[#CBD5E1] hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
               title="Close menu"
             >
               <X className="w-5 h-5" />
@@ -506,7 +504,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         {/* PRIMARY MODULE DESTINATION BAR */}
-        <div className={`p-2.5 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-100'} shrink-0`}>
+        <div className="p-2.5 border-b border-[#334155] shrink-0">
           {(!isCollapsed || isMobileOpen) ? (
             <div className="space-y-1.5">
               <button
@@ -514,9 +512,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onSelectView('bsmiq_home');
                   if (isMobileOpen) onCloseMobile();
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-slate-800/90 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-slate-700 transition-all border border-indigo-200/80 dark:border-slate-700 cursor-pointer shadow-2xs active:scale-98"
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-800/90 text-[#F8FAFC] hover:bg-slate-700 transition-all border border-[#334155] cursor-pointer shadow-2xs active:scale-98"
               >
-                <ArrowLeft className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <ArrowLeft className="w-4 h-4 text-indigo-300 shrink-0" />
                 <span className="truncate">ID STUDIO Home</span>
               </button>
               {isStockView && (
@@ -525,9 +523,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onOpenAdminConsole();
                     if (isMobileOpen) onCloseMobile();
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-[#CBD5E1] hover:text-white hover:bg-slate-800 transition-all cursor-pointer"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
                   <span className="truncate">Settings & Offline Data</span>
                 </button>
               )}
@@ -536,7 +534,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex flex-col items-center gap-1.5 py-1">
               <button
                 onClick={() => onSelectView('bsmiq_home')}
-                className="w-10 h-10 flex items-center justify-center rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-slate-700 transition-all border border-indigo-200/80 dark:border-slate-700 cursor-pointer"
+                className="w-10 h-10 flex items-center justify-center rounded-xl bg-slate-800 text-[#F8FAFC] hover:bg-slate-700 transition-all border border-[#334155] cursor-pointer"
                 title="Return to ID STUDIO Home"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -550,7 +548,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {activeGroups.map((group, groupIdx) => (
             <div key={`group_${groupIdx}`} className="space-y-1">
               {(!isCollapsed || isMobileOpen) && (
-                <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   {group.groupName}
                 </div>
               )}
@@ -570,9 +568,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       } rounded-xl text-xs font-medium transition-all cursor-pointer group min-h-[38px] ${
                         isActive
                           ? item.activeBg || 'bg-indigo-600 text-white font-semibold shadow-xs'
-                          : isDarkMode
-                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                          : 'text-[#CBD5E1] hover:bg-slate-800 hover:text-white'
                       }`}
                       title={item.label}
                     >
@@ -580,9 +576,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <Icon className={`w-4 h-4 shrink-0 ${
                           isActive
                             ? 'text-white'
-                            : isDarkMode
-                            ? 'text-slate-400 group-hover:text-slate-200'
-                            : 'text-slate-500 group-hover:text-slate-800'
+                            : 'text-slate-400 group-hover:text-white'
                         }`} />
                         {(!isCollapsed || isMobileOpen) && (
                           <span className="truncate">{item.label}</span>
@@ -592,14 +586,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       {(!isCollapsed || isMobileOpen) && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           {item.pill && (
-                            <span className={`text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded ${item.pillColor || (isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-700')}`}>
+                            <span className={`text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                              item.pill === 'CORE'
+                                ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/40'
+                                : 'bg-teal-500/20 text-teal-200 border border-teal-400/40'
+                            }`}>
                               {item.pill}
                             </span>
                           )}
 
                           {item.badge !== undefined && item.badge !== null && (
                             <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                              item.badgeColor || (isActive ? 'bg-black/20 text-white font-bold' : isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700')
+                              item.badgeColor || (isActive ? 'bg-black/25 text-white font-bold' : 'bg-slate-800 text-[#CBD5E1] border border-[#334155]')
                             }`}>
                               {item.badge}
                             </span>
@@ -615,24 +613,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Footer Settings & Offline Data Button */}
-        <div className={`p-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-100'} shrink-0 space-y-1.5`}>
+        <div className="p-2 border-t border-[#334155] shrink-0 space-y-1.5">
           {(!isCollapsed || isMobileOpen) ? (
             <button
               onClick={() => {
                 onOpenAdminConsole();
                 if (isMobileOpen) onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                isDarkMode
-                  ? 'bg-slate-800/80 hover:bg-slate-800 text-slate-200 border-slate-700'
-                  : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200 shadow-2xs'
-              }`}
+              className="w-full flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer bg-slate-800/80 hover:bg-slate-800 text-[#F8FAFC] border-[#334155]"
             >
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <ShieldCheck className="w-4 h-4 text-indigo-300" />
                 <span>Settings & Offline Data</span>
               </div>
-              <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">Open</span>
+              <span className="text-[10px] text-indigo-300 font-semibold">Open</span>
             </button>
           ) : (
             <button
@@ -640,14 +634,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onOpenAdminConsole();
                 if (isMobileOpen) onCloseMobile();
               }}
-              className={`w-10 h-10 mx-auto flex items-center justify-center rounded-xl transition-colors cursor-pointer border ${
-                isDarkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-              }`}
+              className="w-10 h-10 mx-auto flex items-center justify-center rounded-xl transition-colors cursor-pointer border bg-slate-800 hover:bg-slate-700 text-[#F8FAFC] border-[#334155]"
               title="Settings & Offline Data"
             >
-              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <ShieldCheck className="w-4 h-4 text-indigo-300" />
             </button>
           )}
 
@@ -659,9 +649,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     onClick={handleUpdateApp}
                     disabled={isUpdatingApp}
-                    className={`flex-1 flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                      isDarkMode ? 'text-indigo-400 bg-indigo-950/40 hover:bg-indigo-950/70 border border-indigo-900/60' : 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200'
-                    }`}
+                    className="flex-1 flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer text-indigo-200 bg-slate-800 hover:bg-slate-700 border border-[#334155]"
                     title="Force Update App (Fetches latest published changes without deleting your uploaded data)"
                   >
                     <RefreshCw className={`w-3 h-3 ${isUpdatingApp ? 'animate-spin' : ''}`} />
@@ -671,20 +659,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 <button
                   onClick={onToggleDarkMode}
-                  className={`p-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                    isDarkMode ? 'text-amber-400 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
-                  }`}
+                  className="p-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-amber-300 hover:bg-slate-800"
                   title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 >
-                  {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5 text-[#CBD5E1]" />}
                 </button>
 
                 {!isStandaloneNativeApp && (
                   <button
                     onClick={handleInstallClick}
-                    className={`p-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      isDarkMode ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
-                    }`}
+                    className="p-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-[#CBD5E1] hover:text-white hover:bg-slate-800"
                     title="Install Standalone App"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -693,7 +677,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 <button
                   onClick={onToggleCollapse}
-                  className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                   title="Collapse Sidebar"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -705,9 +689,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     onClick={handleUpdateApp}
                     disabled={isUpdatingApp}
-                    className={`w-10 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                      isDarkMode ? 'text-indigo-400 hover:bg-slate-800' : 'text-indigo-600 hover:bg-slate-100'
-                    }`}
+                    className="w-10 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer text-indigo-300 hover:bg-slate-800"
                     title="Force Update App (Hard Refresh)"
                   >
                     <RefreshCw className={`w-4 h-4 ${isUpdatingApp ? 'animate-spin' : ''}`} />
@@ -716,17 +698,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 <button
                   onClick={onToggleDarkMode}
-                  className={`w-10 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                    isDarkMode ? 'text-amber-400 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
-                  }`}
+                  className="w-10 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer text-amber-300 hover:bg-slate-800"
                   title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 >
-                  {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                  {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-[#CBD5E1]" />}
                 </button>
 
                 <button
                   onClick={onToggleCollapse}
-                  className="hidden lg:flex w-10 h-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="hidden lg:flex w-10 h-8 items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                   title="Expand Sidebar"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -741,52 +721,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {!isStandaloneNativeApp && showiOSInstructions && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-55 flex items-center justify-center p-4">
           <div className={`p-5 sm:p-6 rounded-2xl max-w-sm w-full border shadow-xl space-y-4 relative ${
-            isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
+            isDarkMode ? 'bg-[#171D2A] border-[#334155] text-[#F8FAFC]' : 'bg-white border-[#E2E8F0] text-[#171D2A]'
           }`}>
             <button
               onClick={() => setShowiOSInstructions(false)}
-              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
+              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
             <div className="text-center space-y-2">
-              <div className="w-14 h-14 mx-auto rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center bg-slate-950">
+              <div className="w-14 h-14 mx-auto rounded-2xl overflow-hidden border border-[#E2E8F0] dark:border-[#334155] shadow-sm flex items-center justify-center bg-[#0B0F19]">
                 <img 
                   src={idStudioIcon} 
                   alt="ID STUDIO" 
                   className="w-full h-full object-cover"
                 />
               </div>
-              <h3 className="font-bold text-base text-slate-900 dark:text-white">
+              <h3 className="font-bold text-base text-[#171D2A] dark:text-[#F8FAFC]">
                 Install ID STUDIO App
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-normal">
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] leading-normal">
                 Install as a standalone web application on your home screen for rapid scanning and multi-store inventory.
               </p>
             </div>
 
             <div className="space-y-2.5 pt-1 text-xs">
-              <div className="flex gap-2.5 items-start bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
+              <div className="flex gap-2.5 items-start bg-slate-50 dark:bg-[#131927] p-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#334155]">
                 <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">
                   1
                 </span>
                 <div>
-                  <p className="font-semibold text-slate-900 dark:text-white">For iPhone (Safari):</p>
-                  <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                    Tap <strong className="text-indigo-600 dark:text-indigo-400">Share</strong> in Safari, then select <strong className="text-slate-900 dark:text-white">"Add to Home Screen"</strong>.
+                  <p className="font-semibold text-[#171D2A] dark:text-[#F8FAFC]">For iPhone (Safari):</p>
+                  <p className="text-[#64748B] dark:text-[#CBD5E1] mt-0.5">
+                    Tap <strong className="text-indigo-600 dark:text-indigo-400">Share</strong> in Safari, then select <strong className="text-[#171D2A] dark:text-[#F8FAFC]">"Add to Home Screen"</strong>.
                   </p>
                 </div>
               </div>
 
-              <div className="flex gap-2.5 items-start bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
+              <div className="flex gap-2.5 items-start bg-slate-50 dark:bg-[#131927] p-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#334155]">
                 <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white font-bold text-[10px] shrink-0 mt-0.5">
                   2
                 </span>
                 <div>
-                  <p className="font-semibold text-slate-900 dark:text-white">For Android (Chrome):</p>
-                  <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                    Tap <strong className="text-indigo-600 dark:text-indigo-400">Menu (⋮)</strong> in Chrome, then select <strong className="text-slate-900 dark:text-white">"Install app"</strong>.
+                  <p className="font-semibold text-[#171D2A] dark:text-[#F8FAFC]">For Android (Chrome):</p>
+                  <p className="text-[#64748B] dark:text-[#CBD5E1] mt-0.5">
+                    Tap <strong className="text-indigo-600 dark:text-indigo-400">Menu (⋮)</strong> in Chrome, then select <strong className="text-[#171D2A] dark:text-[#F8FAFC]">"Install app"</strong>.
                   </p>
                 </div>
               </div>
@@ -794,7 +774,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <button
               onClick={() => setShowiOSInstructions(false)}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-xl transition-all shadow-xs cursor-pointer text-xs"
+              className="w-full id-btn-primary py-2 rounded-xl transition-all shadow-xs cursor-pointer text-xs"
             >
               Done
             </button>

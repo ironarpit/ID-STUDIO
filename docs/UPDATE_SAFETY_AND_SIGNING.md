@@ -11,11 +11,12 @@ This document defines the permanent release signing, GitHub Secrets setup, certi
 | **Android Package ID** | `com.ironarpit.idstudio` |
 | **Android Capacitor Origin** | `https://localhost` (`androidScheme: 'https'`) |
 | **Windows Electron App ID** | `com.ironarpit.idstudio` (`electron-builder.yml` & `APP_USER_MODEL_ID`) |
-| **Windows Product Name** | `ID STUDIO` |
+| **Windows NSIS App GUID** | `d9bde53d-092c-5166-8d06-b20a719ab2ec` (`nsis.guid`, UUIDv5 of `com.ironarpit.idstudio`) |
+| **Windows Product & Uninstall Display Name** | `ID STUDIO` (`uninstallDisplayName: "${productName}"`) |
 | **Windows Electron Origin** | `app://idstudio` |
 | **Windows Persistent Partition** | `persist:idstudio` |
-| **Windows Uninstall Data Rule** | `deleteAppDataOnUninstall: false` |
-| **Offline IndexedDB** | `BSMIQOfflineOnlyDB_v1` (`DB_VERSION = 16`) |
+| **Windows Uninstall Data Rule** | `deleteAppDataOnUninstall: false` (`%APPDATA%\ID STUDIO` preserved) |
+| **Offline IndexedDB** | `BSMIQOfflineOnlyDB_v1` (`DB_VERSION = 18`) |
 
 ---
 
@@ -109,10 +110,12 @@ apksigner verify --print-certs currently-installed.apk
 
 - `.github/workflows/windows-desktop.yml` increments the installer version automatically (`1.0.<github.run_number>`) via `-c.extraMetadata.version=...` while preserving:
   - `appId: com.ironarpit.idstudio`
-  - `productName: ID STUDIO`
+  - `nsis.guid: d9bde53d-092c-5166-8d06-b20a719ab2ec`
+  - `productName: ID STUDIO` & `uninstallDisplayName: "${productName}"` (single `"ID STUDIO"` entry in Windows Installed Apps)
+  - `allowToChangeInstallationDirectory: false` & `electron/installer.nsh` (locks install scope consistently via `customInstallMode`, upgrades `HKLM` or `HKCU` in place, and consolidates duplicate `HKLM` + `HKCU` installs without creating a second application)
   - `deleteAppDataOnUninstall: false`
   - `app://idstudio` & `persist:idstudio` (`%APPDATA%\ID STUDIO`)
-- Running `ID STUDIO-Setup-<version>-x64.exe` over an older installation upgrades the program files in `%LOCALAPPDATA%\Programs\ID STUDIO` while leaving `%APPDATA%\ID STUDIO` (IndexedDB `BSMIQOfflineOnlyDB_v1`, `localStorage`, settings) untouched.
+- Running `ID STUDIO-Setup-<version>-x64.exe` over an older installation upgrades the existing program files (`%LOCALAPPDATA%\Programs\ID STUDIO` for per-user installs, or existing `HKLM` path if previously installed for all users) while leaving `%APPDATA%\ID STUDIO` (IndexedDB `BSMIQOfflineOnlyDB_v1`, `localStorage`, settings, DPAPI vault) untouched.
 
 ---
 

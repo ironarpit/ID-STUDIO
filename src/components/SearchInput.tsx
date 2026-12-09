@@ -116,7 +116,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
       )}
 
       {/* Main Search Bar Frame */}
-      <div className="relative flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 dark:focus-within:border-indigo-400 rounded-xl shadow-xs transition-all overflow-hidden group">
+      <div className="relative flex items-center bg-white dark:bg-[#131927] border border-[#E2E8F0] dark:border-[#334155] focus-within:border-[#171D2A] dark:focus-within:border-[#CBD5E1] rounded-xl shadow-xs transition-all overflow-hidden group">
         <div className="pl-3 pr-1 text-slate-400 dark:text-slate-500 group-focus-within:text-indigo-600 dark:group-focus-within:text-indigo-400 shrink-0">
           <Search className="w-4 h-4" />
         </div>
@@ -158,7 +158,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
             setIsOpenSuggestions(true);
           }}
           placeholder={keypadMode === 'numeric' ? 'Enter numeric barcode...' : 'Search by name / main code...'}
-          className="w-full bg-transparent text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 text-xs sm:text-sm py-2 px-2 focus:outline-none font-medium"
+          className="w-full bg-transparent text-[#171D2A] dark:text-[#F8FAFC] placeholder-[#64748B] dark:placeholder-[#94A3B8] text-xs sm:text-sm py-2 px-2 focus:outline-none font-medium"
         />
 
         {/* Clear Button */}
@@ -204,8 +204,8 @@ export const SearchInput: React.FC<SearchInputProps> = ({
 
       {/* Auto-suggestions Dropdown */}
       {isOpenSuggestions && filteredSuggestions.length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl z-40 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 animate-fade-in">
-          <div className="p-2.5 bg-slate-50 dark:bg-slate-950 text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+        <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-2xl shadow-xl z-40 overflow-hidden divide-y divide-[#E2E8F0] dark:divide-[#334155] animate-fade-in">
+          <div className="p-2.5 bg-[#F1F3F5] dark:bg-[#131927] text-[10px] uppercase font-bold tracking-wider text-[#64748B] dark:text-[#CBD5E1] flex items-center justify-between border-b border-[#E2E8F0] dark:border-[#334155]">
             <span>Search Suggestions ({filteredSuggestions.length})</span>
             <span>Click product to select</span>
           </div>

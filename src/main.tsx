@@ -46,6 +46,7 @@ if (typeof window !== 'undefined') {
 
 import App from './App.tsx';
 import { CentralControlAppShell } from './components/centralControl/CentralControlAppShell.tsx';
+import { ThemeProvider } from './context/ThemeContext.tsx';
 import './index.css';
 import { isAndroidNative, isElectronDesktop } from './utils/platform';
 
@@ -76,9 +77,11 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !isAndroidN
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <CentralControlAppShell>
-      <App />
-    </CentralControlAppShell>
+    <ThemeProvider>
+      <CentralControlAppShell>
+        <App />
+      </CentralControlAppShell>
+    </ThemeProvider>
   </StrictMode>,
 );
 

@@ -62,21 +62,21 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
     >
       <div
         className={`border rounded-3xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col mobile-bottom-sheet ${panelClass} ${
-          isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155] text-[#F8FAFC]' : 'bg-white border-[#E2E8F0] text-[#171D2A]'
         }`}
       >
         {/* Header */}
         <div className={`p-4 border-b flex items-center justify-between ${
-          isDarkMode ? 'border-slate-800 bg-slate-950/90' : 'border-slate-200 bg-slate-50'
+          isDarkMode ? 'border-[#334155] bg-[#131927]' : 'border-[#E2E8F0] bg-[#F1F3F5]'
         }`}>
           <div className="flex items-center gap-2">
             <Tag className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-            <h2 className="text-base font-black text-slate-900 dark:text-white">Print Barcode Label</h2>
+            <h2 className="text-base font-black text-[#171D2A] dark:text-[#F8FAFC]">Print Barcode Label</h2>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+            className="p-1.5 text-[#64748B] hover:text-[#171D2A] dark:text-[#CBD5E1] dark:hover:text-[#F8FAFC] hover:bg-[#E2E8F0]/60 dark:hover:bg-[#171D2A] rounded-lg transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -84,9 +84,9 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
 
         {/* Printable Card Area */}
         <div className={`p-6 flex flex-col items-center justify-center ${
-          isDarkMode ? 'bg-slate-950/60' : 'bg-slate-100'
+          isDarkMode ? 'bg-[#0B0F19]' : 'bg-[#F1F3F5]'
         }`}>
-          <div id="printable-barcode-sticker" className="w-72 bg-white text-slate-900 p-4 rounded-2xl shadow-md border border-slate-300 flex flex-col items-center text-center space-y-2">
+          <div id="printable-barcode-sticker" className="keep-light w-72 bg-white text-slate-900 p-4 rounded-2xl shadow-md border border-slate-300 flex flex-col items-center text-center space-y-2">
             <p className="font-extrabold text-sm uppercase tracking-wide truncate max-w-full text-slate-950">
               {product.name}
             </p>
@@ -114,18 +114,18 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
 
         {/* Footer */}
         <div className={`p-4 border-t flex items-center justify-between ${
-          isDarkMode ? 'border-slate-800 bg-slate-950/90' : 'border-slate-200 bg-slate-50'
+          isDarkMode ? 'border-[#334155] bg-[#131927]' : 'border-[#E2E8F0] bg-[#F1F3F5]'
         }`}>
           <button
             type="button"
             onClick={handleClose}
-            className="px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+            className="px-4 py-2 bg-white hover:bg-[#E2E8F0] dark:bg-[#171D2A] dark:hover:bg-[#1E293B] text-[#171D2A] dark:text-[#F8FAFC] border border-[#E2E8F0] dark:border-[#334155] text-xs font-bold rounded-xl transition-colors cursor-pointer"
           >
             Close
           </button>
           <button
             onClick={handlePrint}
-            className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+            className="px-5 py-2 id-btn-primary text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
           >
             <Printer className="w-4 h-4" />
             <span>Print Label</span>

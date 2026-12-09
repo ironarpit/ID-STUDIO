@@ -85,7 +85,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
     <nav 
       aria-label="Breadcrumb"
       className={`${mobileContainerClass} items-center justify-between px-3 sm:px-4 py-1.5 border-b text-xs transition-colors shrink-0 ${
-        isDarkMode ? 'bg-slate-900/60 border-slate-800 text-slate-400' : 'bg-slate-50/80 border-slate-200 text-slate-500'
+        isDarkMode ? 'bg-[#171D2A] border-[#334155] text-[#CBD5E1]' : 'bg-white/90 border-[#E2E8F0] text-[#64748B]'
       }`}
     >
       {/* MOBILE PRESENTATION: Compact Single Row (← Back  Page Title) */}
@@ -95,8 +95,8 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
             onClick={onGoBack}
             className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0 ${
               isDarkMode
-                ? 'bg-slate-800 hover:bg-slate-750 text-slate-100 border-slate-700'
-                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
+                ? 'bg-[#131927] hover:bg-[#1E293B] text-[#F8FAFC] border-[#334155]'
+                : 'bg-[#F1F3F5] hover:bg-[#E2E8F0] text-[#171D2A] border-[#E2E8F0]'
             }`}
             title={previousViewTitle ? `Go back to ${previousViewTitle}` : 'Go Back'}
           >
@@ -107,7 +107,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
           <div />
         )}
 
-        <span className="font-semibold text-slate-900 dark:text-white truncate text-xs text-right pl-2">
+        <span className="font-semibold text-[#171D2A] dark:text-[#F8FAFC] truncate text-xs text-right pl-2">
           {VIEW_TITLES[currentView] || 'View'}
         </span>
       </div>
@@ -120,8 +120,8 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
             onClick={onGoBack}
             className={`flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0 mr-1 ${
               isDarkMode
-                ? 'bg-slate-800 hover:bg-slate-750 text-slate-200 border-slate-700'
-                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                ? 'bg-[#131927] hover:bg-[#1E293B] text-[#F8FAFC] border-[#334155]'
+                : 'bg-[#F1F3F5] hover:bg-[#E2E8F0] text-[#171D2A] border-[#E2E8F0]'
             }`}
             title={previousViewTitle ? `Go back to ${previousViewTitle}` : 'Go Back'}
           >

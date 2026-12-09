@@ -159,7 +159,7 @@ export const BarcodeOverridesManager: React.FC<BarcodeOverridesManagerProps> = (
             return (
               <div
                 key={ov.scannedBarcode}
-                className="p-2.5 sm:p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2 transition-colors"
+                className="p-2.5 sm:p-3 rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-[#F1F3F5]/70 dark:bg-[#131927] space-y-2 transition-colors"
               >
                 {isDeleting ? (
                   <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-lg p-2.5 space-y-2 animate-fade-in">
@@ -260,10 +260,10 @@ export const BarcodeOverridesManager: React.FC<BarcodeOverridesManagerProps> = (
       {/* Change Product Modal */}
       {editingOverride && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl shadow-2xl border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+          <div className="w-full max-w-lg rounded-2xl shadow-2xl border bg-white dark:bg-[#171D2A] border-[#E2E8F0] dark:border-[#334155] p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0] dark:border-[#334155]">
               <div>
-                <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                <h4 className="text-sm font-black text-[#171D2A] dark:text-[#F8FAFC] uppercase tracking-tight">
                   Change Override Target Product
                 </h4>
                 <p className="text-xs font-mono text-indigo-600 dark:text-indigo-400">
@@ -273,21 +273,21 @@ export const BarcodeOverridesManager: React.FC<BarcodeOverridesManagerProps> = (
               <button
                 type="button"
                 onClick={() => setEditingOverride(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#171D2A] dark:text-[#CBD5E1] dark:hover:text-[#F8FAFC] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B] dark:text-[#94A3B8]" />
               <input
                 type="text"
                 autoFocus
                 value={searchPickerQuery}
                 onChange={(e) => setSearchPickerQuery(e.target.value)}
                 placeholder="Search replacement product by name, code or barcode..."
-                className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-white dark:bg-[#131927] border border-[#E2E8F0] dark:border-[#334155] text-[#171D2A] dark:text-[#F8FAFC] focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 

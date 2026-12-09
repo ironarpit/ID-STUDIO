@@ -49,12 +49,12 @@ export const BsmiqHome: React.FC<BsmiqHomeProps> = ({
   };
 
   const cardSurfaceClass = isDarkMode
-    ? 'bg-slate-900 border-slate-800'
-    : 'bg-white border-slate-200 shadow-xs';
+    ? 'bg-[#171D2A] border-[#334155]'
+    : 'bg-white border-[#E2E8F0] shadow-xs';
 
   const metricsSurfaceClass = isDarkMode
-    ? 'bg-slate-950/70 border-slate-800/90'
-    : 'bg-slate-50 border-slate-200/80';
+    ? 'bg-[#131927] border-[#334155]'
+    : 'bg-[#F1F3F5]/80 border-[#E2E8F0]';
 
   return (
     <div className="p-1.5 sm:p-4 pb-16 sm:pb-6 max-w-5xl mx-auto space-y-2.5 sm:space-y-4 animate-fade-in">
@@ -356,17 +356,17 @@ export const BsmiqHome: React.FC<BsmiqHomeProps> = ({
       {onOpenSettings && (
         <div
           className={`p-2.5 sm:p-3.5 rounded-xl border flex flex-row items-center justify-between gap-2 text-[11px] sm:text-xs ${
-            isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
           }`}
         >
-          <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 min-w-0">
+          <div className="flex items-center gap-1.5 text-[#64748B] dark:text-[#CBD5E1] min-w-0">
             <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="truncate">Manage datasets &amp; offline storage</span>
+            <span className="truncate">Manage datasets, appearance &amp; offline storage</span>
           </div>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="px-2.5 py-1 sm:px-3 sm:py-1.5 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer text-[11px] sm:text-xs whitespace-nowrap"
+            className="px-2.5 py-1 sm:px-3 sm:py-1.5 min-h-[36px] rounded-lg id-btn-primary font-bold transition-colors shrink-0 cursor-pointer text-[11px] sm:text-xs whitespace-nowrap"
           >
             Settings &amp; Offline Data
           </button>

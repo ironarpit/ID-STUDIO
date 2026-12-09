@@ -1,41 +1,98 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
-    --background: #f8fafc;
-    --foreground: #0f172a;
-    --card: #ffffff;
-    --card-foreground: #1e293b;
-    --border: #e2e8f0;
-    --primary: #4f46e5;
-    --primary-hover: #4338ca;
-    --secondary: #f1f5f9;
-    --secondary-hover: #e2e8f0;
-    --muted: #64748b;
-    --muted-foreground: #94a3b8;
+    color-scheme: light;
+    --background: #F1F3F5;
+    --foreground: #171D2A;
+    --card: #FFFFFF;
+    --card-foreground: #171D2A;
+    --border: #E2E8F0;
+    --primary: #171D2A;
+    --primary-foreground: #FFFFFF;
+    --primary-hover: #252E42;
+    --secondary: #F8FAFC;
+    --secondary-hover: #E2E8F0;
+    --muted: #64748B;
+    --muted-foreground: #64748B;
+    --input-bg: #FFFFFF;
+    --input-text: #171D2A;
+    --input-border: #E2E8F0;
+    --nav-bg: #171D2A;
+    --nav-foreground: #F8FAFC;
+    --nav-muted: #CBD5E1;
+    --nav-border: #334155;
   }
 
   .dark {
-    --background: #0b0f19;
-    --foreground: #f8fafc;
-    --card: #131927;
-    --card-foreground: #f1f5f9;
-    --border: #1e293b;
-    --primary: #4f46e5;
-    --primary-hover: #6366f1;
-    --secondary: #1a2234;
-    --secondary-hover: #243048;
-    --muted: #94a3b8;
-    --muted-foreground: #cbd5e1;
+    color-scheme: dark;
+    --background: #0B0F19;
+    --foreground: #F8FAFC;
+    --card: #171D2A;
+    --card-foreground: #F8FAFC;
+    --border: #334155;
+    --primary: #CBD5E1;
+    --primary-foreground: #171D2A;
+    --primary-hover: #E2E8F0;
+    --secondary: #131927;
+    --secondary-hover: #1E293B;
+    --muted: #CBD5E1;
+    --muted-foreground: #CBD5E1;
+    --input-bg: #131927;
+    --input-text: #F8FAFC;
+    --input-border: #334155;
+    --nav-bg: #171D2A;
+    --nav-foreground: #F8FAFC;
+    --nav-muted: #CBD5E1;
+    --nav-border: #334155;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.bg-transparent),
+  textarea:not(.bg-transparent),
+  select:not(.bg-transparent) {
+    background-color: var(--input-bg);
+    color: var(--input-text);
+    border-color: var(--input-border);
+  }
+
+  select option {
+    background-color: var(--card);
+    color: var(--foreground);
   }
 }
 
-body {
-  background-color: var(--background) !important;
-  color: var(--foreground) !important;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+html, body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   letter-spacing: -0.011em;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Semantic Theme Primitives matching exact Light/Dark specification */
+.id-btn-primary {
+  background-color: var(--primary) !important;
+  color: var(--primary-foreground) !important;
+  border-color: var(--primary) !important;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.id-btn-primary:hover:not(:disabled) {
+  background-color: var(--primary-hover) !important;
+}
+
+.id-nav-surface {
+  background-color: var(--nav-bg) !important;
+  color: var(--nav-foreground) !important;
+  border-color: var(--nav-border) !important;
+}
+
+.id-input-surface {
+  background-color: var(--input-bg) !important;
+  color: var(--input-text) !important;
+  border-color: var(--input-border) !important;
 }
 
 /* Typography polish */
@@ -43,7 +100,6 @@ h1, .h1 {
   font-size: 1.5rem !important;
   font-weight: 600 !important;
   letter-spacing: -0.025em !important;
-  color: var(--foreground) !important;
 }
 
 h2, .h2 {
@@ -58,14 +114,17 @@ h3, .h3 {
   letter-spacing: -0.015em !important;
 }
 
-/* Light mode Card standardization */
-.bg-white {
+/* Card & Surface standardization across Light and Dark palettes */
+.bg-white:not(#printable-barcode-sticker):not(.keep-light) {
   background-color: var(--card) !important;
   border-color: var(--border) !important;
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05) !important;
 }
 
-/* Dark mode Card & Surface Standardization */
+.dark .bg-white:not(#printable-barcode-sticker):not(.keep-light) {
+  color: var(--foreground);
+}
+
 .dark .bg-slate-900,
 .dark .bg-slate-850,
 .dark .bg-slate-800 {
@@ -78,80 +137,93 @@ h3, .h3 {
   border-color: var(--border) !important;
 }
 
-/* Layout Page Surface override */
-.bg-slate-100 {
+/* Page canvas & muted surface normalization */
+.bg-slate-100:not(.keep-light) {
   background-color: var(--background) !important;
 }
 
+.bg-slate-50:not(.keep-light) {
+  background-color: var(--secondary) !important;
+}
+
 /* Standardize Borders */
-.border,
-.border-slate-200,
-.border-slate-100 {
+.border-slate-200:not(#printable-barcode-sticker):not(.keep-light),
+.border-slate-100:not(#printable-barcode-sticker):not(.keep-light) {
   border-color: var(--border) !important;
 }
 
 .dark .border-slate-800,
-.dark .border-slate-700 {
+.dark .border-slate-700,
+.dark .border-slate-300:not(#printable-barcode-sticker) {
   border-color: var(--border) !important;
 }
 
-/* Dark Mode Text Contrast Hardening */
-.dark h1,
-.dark h2,
-.dark h3,
-.dark h4,
-.dark .text-slate-900,
-.dark .text-slate-950 {
-  color: #ffffff !important;
+/* Text Contrast Enforcement */
+.text-slate-900:not(.id-btn-primary):not(.keep-dark-text):not(header *):not(aside *) {
+  color: var(--foreground);
 }
 
-.dark .text-slate-800 {
-  color: #f1f5f9 !important;
+.text-slate-500:not(header *):not(aside *) {
+  color: var(--muted);
 }
 
-.dark .text-slate-700 {
-  color: #e2e8f0 !important;
+.dark h1:not(.id-nav-surface *),
+.dark h2:not(.id-nav-surface *),
+.dark h3:not(.id-nav-surface *),
+.dark h4:not(.id-nav-surface *),
+.dark .text-slate-900:not(.id-btn-primary):not(.keep-dark-text),
+.dark .text-slate-950:not(.id-btn-primary):not(.keep-dark-text) {
+  color: #F8FAFC !important;
 }
 
-.dark .text-slate-600 {
-  color: #cbd5e1 !important;
+.dark .text-slate-800:not(.id-btn-primary) {
+  color: #F8FAFC !important;
 }
 
-.dark .text-slate-500,
-.dark .text-slate-400 {
-  color: #94a3b8 !important;
+.dark .text-slate-700:not(.id-btn-primary),
+.dark .text-slate-600:not(.id-btn-primary),
+.dark .text-slate-500:not(.id-btn-primary),
+.dark .text-slate-400:not(.id-btn-primary) {
+  color: #CBD5E1 !important;
 }
 
-/* Button & Accent Standardization */
+/* Form Input Contrast in Dark Mode */
+.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.bg-transparent),
+.dark textarea:not(.bg-transparent),
+.dark select:not(.bg-transparent) {
+  background-color: var(--input-bg) !important;
+  color: var(--input-text) !important;
+  border-color: var(--border) !important;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #94A3B8 !important;
+}
+
+/* Indigo Accent & Status Colors preserved cleanly across themes */
 .bg-indigo-600 {
-  background-color: var(--primary) !important;
-  color: #ffffff !important;
-  font-weight: 500 !important;
-  transition: all 0.15s ease-in-out !important;
+  background-color: #4f46e5;
+  color: #ffffff;
+  transition: background-color 0.15s ease-in-out;
 }
 
-.bg-indigo-600:hover {
-  background-color: var(--primary-hover) !important;
+.bg-indigo-600:hover:not(:disabled) {
+  background-color: #4338ca;
 }
 
 .text-indigo-600 {
-  color: var(--primary) !important;
+  color: #4338ca;
 }
 
 .dark .text-indigo-400 {
   color: #818cf8 !important;
 }
 
-/* Secondary Button standardization */
-.bg-slate-50,
-.bg-slate-100 {
-  background-color: var(--secondary) !important;
-}
-
 /* Badge normalization */
 .bg-indigo-100 {
   background-color: rgba(79, 70, 229, 0.1) !important;
-  color: var(--primary) !important;
+  color: #4338ca !important;
   border-color: rgba(79, 70, 229, 0.2) !important;
 }
 
@@ -159,12 +231,12 @@ h3, .h3 {
 .dark .bg-indigo-950\/80,
 .dark .bg-indigo-950\/60,
 .dark .bg-indigo-950\/30 {
-  background-color: rgba(79, 70, 229, 0.18) !important;
-  color: #a5b4fc !important;
+  background-color: rgba(79, 70, 229, 0.2) !important;
+  color: #c7d2fe !important;
   border-color: rgba(99, 102, 241, 0.35) !important;
 }
 
-/* Out of Stock, Low Stock status badging */
+/* Out of Stock, Low Stock, Success status badging (preserved semantic colors) */
 .bg-rose-100 {
   background-color: rgba(239, 68, 68, 0.1) !important;
   color: #dc2626 !important;
@@ -172,33 +244,36 @@ h3, .h3 {
 }
 .dark .bg-rose-950,
 .dark .bg-rose-950\/80,
-.dark .bg-rose-950\/60 {
+.dark .bg-rose-950\/60,
+.dark .bg-rose-950\/40 {
   background-color: rgba(239, 68, 68, 0.2) !important;
   color: #fca5a5 !important;
   border-color: rgba(239, 68, 68, 0.35) !important;
 }
 
 .bg-amber-100 {
-  background-color: rgba(245, 158, 11, 0.1) !important;
-  color: #d97706 !important;
-  border-color: rgba(245, 158, 11, 0.2) !important;
+  background-color: rgba(245, 158, 11, 0.12) !important;
+  color: #b45309 !important;
+  border-color: rgba(245, 158, 11, 0.25) !important;
 }
 .dark .bg-amber-950,
 .dark .bg-amber-950\/80,
-.dark .bg-amber-950\/60 {
+.dark .bg-amber-950\/60,
+.dark .bg-amber-950\/40 {
   background-color: rgba(245, 158, 11, 0.2) !important;
   color: #fde047 !important;
   border-color: rgba(245, 158, 11, 0.35) !important;
 }
 
 .bg-emerald-100 {
-  background-color: rgba(16, 185, 129, 0.1) !important;
-  color: #059669 !important;
-  border-color: rgba(16, 185, 129, 0.2) !important;
+  background-color: rgba(16, 185, 129, 0.12) !important;
+  color: #047857 !important;
+  border-color: rgba(16, 185, 129, 0.25) !important;
 }
 .dark .bg-emerald-950,
 .dark .bg-emerald-950\/80,
-.dark .bg-emerald-950\/60 {
+.dark .bg-emerald-950\/60,
+.dark .bg-emerald-950\/40 {
   background-color: rgba(16, 185, 129, 0.2) !important;
   color: #6ee7b7 !important;
   border-color: rgba(16, 185, 129, 0.35) !important;
@@ -242,11 +317,11 @@ html, body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.25);
+  background: rgba(100, 116, 139, 0.3);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.45);
+  background: rgba(100, 116, 139, 0.5);
 }
 
 /* Subtle, professional UI transitions */

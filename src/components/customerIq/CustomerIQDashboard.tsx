@@ -112,7 +112,7 @@ export const CustomerIQDashboard: React.FC<CustomerIQDashboardProps> = ({
       {/* Module Header */}
       <div
         className={`p-4 sm:p-5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         <div className="space-y-1 min-w-0">
@@ -157,7 +157,7 @@ export const CustomerIQDashboard: React.FC<CustomerIQDashboardProps> = ({
           <div
             key={kpi.label}
             className={`p-3.5 sm:p-4 rounded-xl border ${
-              isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
             }`}
           >
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
@@ -178,7 +178,7 @@ export const CustomerIQDashboard: React.FC<CustomerIQDashboardProps> = ({
         {/* Fast Billing Counter Search */}
         <div
           className={`lg:col-span-7 p-4 rounded-xl border space-y-3 ${
-            isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -209,8 +209,8 @@ export const CustomerIQDashboard: React.FC<CustomerIQDashboardProps> = ({
                 placeholder="Search by mobile (+91 / 0 / 10 digits) or customer name..."
                 className={`w-full pl-9 pr-3 py-2.5 rounded-lg border text-sm min-h-[44px] ${
                   isDarkMode
-                    ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
-                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    ? 'bg-[#131927] border-[#334155] text-[#F8FAFC] placeholder-[#94A3B8]'
+                    : 'bg-white border-[#E2E8F0] text-[#171D2A] placeholder-[#64748B]'
                 }`}
               />
             </div>
@@ -265,7 +265,7 @@ export const CustomerIQDashboard: React.FC<CustomerIQDashboardProps> = ({
         {/* Quick Module Actions */}
         <div
           className={`lg:col-span-5 p-4 rounded-xl border space-y-2.5 ${
-            isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
           }`}
         >
           <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
@@ -355,7 +355,7 @@ export const CustomerIQDashboard: React.FC<CustomerIQDashboardProps> = ({
       {/* Recent Registrations */}
       <div
         className={`rounded-xl border overflow-hidden ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">

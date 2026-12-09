@@ -380,7 +380,7 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
       aria-label={promptLabel}
       onKeyDown={onKeyDown}
       className={`p-4 rounded-xl border outline-none focus:ring-2 focus:ring-violet-500 space-y-3 ${
-        isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-50 border-slate-300'
+        isDarkMode ? 'bg-[#131927] border-[#334155]' : 'bg-[#F1F3F5]/80 border-[#E2E8F0]'
       }`}
     >
       <div className="space-y-1">
@@ -454,7 +454,7 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
       {/* Header + Quick Module Navigation */}
       <div
         className={`p-3.5 sm:p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         <div className="min-w-0 space-y-0.5">
@@ -525,7 +525,7 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
       {/* Main Counter Quick Entry Card */}
       <div
         className={`p-4 sm:p-6 rounded-xl border space-y-4 ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
         {/* Step Error Banner */}
@@ -579,8 +579,8 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
                 placeholder="Enter 10-digit mobile number (e.g. 9876543210)"
                 className={`flex-1 px-4 py-3 rounded-xl border text-lg sm:text-xl font-mono tabular-nums min-h-[54px] focus:outline-none focus:ring-2 focus:ring-violet-500 ${
                   isDarkMode
-                    ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
-                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    ? 'bg-[#131927] border-[#334155] text-[#F8FAFC] placeholder-[#94A3B8]'
+                    : 'bg-white border-[#E2E8F0] text-[#171D2A] placeholder-[#64748B]'
                 }`}
               />
 
@@ -676,8 +676,8 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
                   placeholder="Enter full customer name (e.g. Ramesh Patel)"
                   className={`flex-1 px-4 py-3 rounded-xl border text-base sm:text-lg min-h-[52px] focus:outline-none focus:ring-2 focus:ring-violet-500 ${
                     isDarkMode
-                      ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
-                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                      ? 'bg-[#131927] border-[#334155] text-[#F8FAFC] placeholder-[#94A3B8]'
+                      : 'bg-white border-[#E2E8F0] text-[#171D2A] placeholder-[#64748B]'
                   }`}
                 />
 
@@ -883,15 +883,15 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
       {/* SECTION 5: Compact Recent Registrations Panel */}
       <div
         className={`rounded-xl border overflow-hidden ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
-        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 border-b border-[#E2E8F0] dark:border-[#334155] flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <h2 className="text-sm font-semibold text-[#171D2A] dark:text-[#F8FAFC]">
               Recent Registrations
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-[#64748B] dark:text-[#CBD5E1]">
               Latest customers recorded on this counter PC/device
             </p>
           </div>
@@ -907,7 +907,7 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
         </div>
 
         {recentRegistrations.length === 0 ? (
-          <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="p-5 text-center text-xs text-[#64748B] dark:text-[#CBD5E1]">
             No customers registered yet. Enter the first mobile number above to begin.
           </div>
         ) : (
@@ -917,8 +917,8 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
                 <tr
                   className={`border-b ${
                     isDarkMode
-                      ? 'bg-slate-950/60 border-slate-800 text-slate-400'
-                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                      ? 'bg-[#131927] border-[#334155] text-[#CBD5E1]'
+                      : 'bg-[#F1F3F5] border-[#E2E8F0] text-[#64748B]'
                   }`}
                 >
                   <th className="py-2 px-3 sm:px-4 font-semibold">Customer</th>

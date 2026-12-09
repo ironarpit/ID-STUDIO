@@ -46,13 +46,13 @@ export const CentralControlGate: React.FC<CentralControlGateProps> = ({
 }) => {
   if (snapshot.screen === 'google_signin') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 px-4 py-8">
-        <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131927] p-7 sm:p-8 shadow-sm text-center space-y-6">
+      <div className="min-h-screen flex items-center justify-center bg-[#F1F3F5] dark:bg-[#0B0F19] text-[#171D2A] dark:text-[#F8FAFC] px-4 py-8">
+        <div className="max-w-sm w-full rounded-2xl border border-[#E2E8F0] dark:border-[#334155] bg-white dark:bg-[#171D2A] p-7 sm:p-8 shadow-sm text-center space-y-6">
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold tracking-[0.2em] uppercase text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-semibold tracking-[0.2em] uppercase text-[#64748B] dark:text-[#CBD5E1]">
               ID STUDIO
             </p>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="text-xl font-bold tracking-tight text-[#171D2A] dark:text-[#F8FAFC]">
               Welcome to ID STUDIO
             </h1>
           </div>
@@ -71,13 +71,13 @@ export const CentralControlGate: React.FC<CentralControlGateProps> = ({
               type="button"
               disabled={busy}
               onClick={onGoogleSignIn}
-              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-white hover:bg-[#F1F3F5] dark:bg-[#131927] dark:hover:bg-slate-800 text-[#171D2A] dark:text-[#F8FAFC] text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <GoogleMark />
               <span>{busy ? 'Signing in…' : 'Continue with Google'}</span>
             </button>
 
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
               Sign in securely to continue.
             </p>
           </div>
@@ -127,28 +127,28 @@ export const CentralControlGate: React.FC<CentralControlGateProps> = ({
   })();
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 px-4 py-8">
-      <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131927] p-7 sm:p-8 shadow-sm space-y-5">
+    <div className="min-h-screen flex items-center justify-center bg-[#F1F3F5] dark:bg-[#0B0F19] text-[#171D2A] dark:text-[#F8FAFC] px-4 py-8">
+      <div className="max-w-sm w-full rounded-2xl border border-[#E2E8F0] dark:border-[#334155] bg-white dark:bg-[#171D2A] p-7 sm:p-8 shadow-sm space-y-5">
         <div className="flex items-start gap-3.5">
-          <div className="h-10 w-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center shrink-0">
+          <div className="h-10 w-10 rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-[#F1F3F5] dark:bg-[#131927] flex items-center justify-center shrink-0">
             {screenConfig.icon}
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#64748B] dark:text-[#CBD5E1]">
               ID STUDIO
             </p>
-            <h1 className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+            <h1 className="text-lg font-bold text-[#171D2A] dark:text-[#F8FAFC] mt-0.5">
               {screenConfig.title}
             </h1>
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          <p className="text-xs leading-relaxed text-[#64748B] dark:text-[#CBD5E1]">
             {snapshot.message || screenConfig.subtitle}
           </p>
           {snapshot.accountEmail && (
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] truncate">
               {snapshot.accountEmail}
             </p>
           )}
@@ -168,7 +168,7 @@ export const CentralControlGate: React.FC<CentralControlGateProps> = ({
             type="button"
             disabled={busy}
             onClick={onRetryCheck}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl id-btn-primary text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
             <span>{screenConfig.primaryLabel}</span>
@@ -178,7 +178,7 @@ export const CentralControlGate: React.FC<CentralControlGateProps> = ({
             type="button"
             disabled={busy}
             onClick={onSwitchAccount}
-            className="w-full min-h-[44px] py-2 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full min-h-[44px] py-2 px-4 rounded-xl border border-[#E2E8F0] dark:border-[#334155] text-xs font-medium text-[#171D2A] dark:text-[#CBD5E1] hover:bg-[#F1F3F5] dark:hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer"
           >
             Switch Google Account
           </button>

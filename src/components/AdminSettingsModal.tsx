@@ -21,13 +21,18 @@ import {
   ChevronRight,
   BookmarkCheck,
   Users,
-  HardDriveDownload
+  HardDriveDownload,
+  Sun,
+  Moon,
+  Monitor
 } from 'lucide-react';
 import { BarcodeMasterUploadModal } from './BarcodeMasterUploadModal';
 import { BarcodeOverridesManager } from './BarcodeOverridesManager';
 import { PurchaseResponsibilityUploadModal } from './PurchaseResponsibilityUploadModal';
 import { DataSafetySection } from './DataSafetySection';
 import { usePurchaseContact } from '../context/PurchaseContactContext';
+import { useTheme } from '../context/ThemeContext';
+import { ThemePreference } from '../utils/theme';
 import { StoreInfo, fetchBarcodeMasterStatus } from '../utils/api';
 import { BarcodeMasterStatus, StockReportMeta, FocusMaster, FocusType, Product } from '../types';
 import { clearBarcodeMasterDB } from '../utils/indexedDB';
@@ -122,7 +127,7 @@ const getPrimaryButtonStyles = (variant?: 'primary' | 'destructive' | 'teal'): s
       return 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white shadow-2xs';
     case 'primary':
     default:
-      return 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs';
+      return 'id-btn-primary shadow-2xs';
   }
 };
 
@@ -148,7 +153,7 @@ export const UniformUploadCard: React.FC<UniformUploadCardProps> = ({
   return (
     <div
       id={id}
-      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors text-slate-800 dark:text-slate-100"
+      className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors text-[#171D2A] dark:text-[#F8FAFC]"
     >
       {/* 1) HEADER ROW */}
       <div className="flex items-center justify-between gap-2">
@@ -218,7 +223,7 @@ export const UniformUploadCard: React.FC<UniformUploadCardProps> = ({
       {banner}
 
       {/* 2) COMPACT FILE / STATUS ROW (Summary Only) */}
-      <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+      <div className="bg-[#F1F3F5]/80 dark:bg-[#131927] border border-[#E2E8F0] dark:border-[#334155] rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <div
             className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 border ${
@@ -346,10 +351,10 @@ export const MobileAccordionRow: React.FC<MobileAccordionRowProps> = ({
   return (
     <div
       id={id}
-      className={`bg-white dark:bg-slate-900 border rounded-xl overflow-hidden shadow-xs transition-colors ${
+      className={`bg-white dark:bg-[#171D2A] border rounded-xl overflow-hidden shadow-xs transition-colors ${
         isOpen
-          ? 'border-indigo-300 dark:border-indigo-700/80 ring-1 ring-indigo-500/20'
-          : 'border-slate-200 dark:border-slate-800'
+          ? 'border-[#171D2A]/60 dark:border-[#CBD5E1]/60 ring-1 ring-[#171D2A]/15 dark:ring-[#CBD5E1]/15'
+          : 'border-[#E2E8F0] dark:border-[#334155]'
       }`}
     >
       <button
@@ -437,6 +442,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   onReloadStock,
   onBackupRestored
 }) => {
+  const { themePreference, resolvedTheme, isDarkMode, setThemePreference } = useTheme();
   const [confirmClearStock, setConfirmClearStock] = useState(false);
   const [confirmClearBarcode, setConfirmClearBarcode] = useState(false);
   const [confirmClearPurchase, setConfirmClearPurchase] = useState(false);
@@ -445,7 +451,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   const [confirmResetApp, setConfirmResetApp] = useState(false);
 
   // Mobile Accordion State (all collapsed by default, only one open at a time)
-  type MobileSectionKey = 'stock' | 'barcode' | 'purchase' | 'overrides' | 'core' | 'non_core' | 'data_safety' | 'offline' | null;
+  type MobileSectionKey = 'appearance' | 'stock' | 'barcode' | 'purchase' | 'overrides' | 'core' | 'non_core' | 'data_safety' | 'offline' | null;
   const [mobileExpandedSection, setMobileExpandedSection] = useState<MobileSectionKey>(null);
 
   const toggleMobileSection = (section: MobileSectionKey) => {
@@ -488,6 +494,16 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
     }
   }, [isOpen, loadBarcodeMaster]);
 
+  const handleAfterRestore = useCallback(async () => {
+    await Promise.allSettled([
+      loadBarcodeMaster(),
+      reloadPurchaseMaster(),
+    ]);
+    if (onBackupRestored) {
+      await onBackupRestored();
+    }
+  }, [loadBarcodeMaster, reloadPurchaseMaster, onBackupRestored]);
+
   const { handleClose, backdropClass, panelClass } = useModalTransition({
     onClose,
     isOpen,
@@ -524,43 +540,130 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
     }
   };
 
-  const handleAfterRestore = useCallback(async () => {
-    await Promise.allSettled([
-      loadBarcodeMaster(),
-      reloadPurchaseMaster(),
-    ]);
-    if (onBackupRestored) {
-      await onBackupRestored();
+  const themeOptions: {
+    value: ThemePreference;
+    label: string;
+    subtitle: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      value: 'light',
+      label: 'Light Mode',
+      subtitle: 'Daylight contrast',
+      icon: <Sun className="w-4 h-4" />
+    },
+    {
+      value: 'dark',
+      label: 'Dark Mode',
+      subtitle: 'Low-glare night',
+      icon: <Moon className="w-4 h-4" />
+    },
+    {
+      value: 'system',
+      label: 'System Default',
+      subtitle: `Auto (${resolvedTheme === 'dark' ? 'Dark' : 'Light'})`,
+      icon: <Monitor className="w-4 h-4" />
     }
-  }, [loadBarcodeMaster, reloadPurchaseMaster, onBackupRestored]);
+  ];
+
+  const appearanceBadgeLabel =
+    themePreference === 'system'
+      ? `System (${resolvedTheme === 'dark' ? 'Dark' : 'Light'})`
+      : themePreference === 'dark'
+      ? 'Dark Mode'
+      : 'Light Mode';
+
+  const renderAppearanceControls = (scopePrefix: string) => (
+    <div className="space-y-2">
+      <div
+        role="radiogroup"
+        aria-label="Appearance theme mode"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+      >
+        {themeOptions.map((option) => {
+          const isSelected = themePreference === option.value;
+          return (
+            <button
+              key={option.value}
+              id={`${scopePrefix}-theme-${option.value}`}
+              type="button"
+              role="radio"
+              aria-checked={isSelected}
+              data-theme-option={option.value}
+              onClick={() => setThemePreference(option.value)}
+              className={`min-h-[46px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                isSelected
+                  ? 'bg-[#171D2A] text-white border-[#171D2A] dark:bg-[#CBD5E1] dark:text-[#171D2A] dark:border-[#CBD5E1] shadow-xs'
+                  : 'bg-[#F1F3F5]/80 hover:bg-[#E2E8F0]/70 text-[#171D2A] border-[#E2E8F0] dark:bg-[#131927] dark:hover:bg-[#1E293B] dark:text-[#F8FAFC] dark:border-[#334155]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
+                    isSelected
+                      ? 'bg-white/15 border-white/25 text-white dark:bg-[#171D2A]/15 dark:border-[#171D2A]/25 dark:text-[#171D2A]'
+                      : 'bg-white border-[#E2E8F0] text-[#64748B] dark:bg-[#171D2A] dark:border-[#334155] dark:text-[#CBD5E1]'
+                  }`}
+                >
+                  {option.icon}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold leading-tight truncate">
+                    {option.label}
+                  </div>
+                  <div
+                    className={`text-[10.5px] leading-tight truncate ${
+                      isSelected
+                        ? 'text-slate-200 dark:text-[#171D2A]/80'
+                        : 'text-[#64748B] dark:text-[#CBD5E1]'
+                    }`}
+                  >
+                    {option.subtitle}
+                  </div>
+                </div>
+              </div>
+              {isSelected && (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 dark:text-[#171D2A]" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-[10.5px] text-[#64748B] dark:text-[#CBD5E1] leading-snug">
+        {themePreference === 'system'
+          ? `Following your operating system preference live (currently ${resolvedTheme === 'dark' ? 'Dark' : 'Light'} Mode).`
+          : `Active theme: ${themePreference === 'dark' ? 'Dark Mode' : 'Light Mode'} — saved offline across restarts.`}
+      </p>
+    </div>
+  );
 
   return (
     <>
       <div
-        className={`fixed inset-0 bg-slate-900/60 dark:bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-2.5 sm:p-4 ${backdropClass}`}
+        className={`fixed inset-0 bg-[#171D2A]/60 dark:bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-2.5 sm:p-4 ${backdropClass}`}
         onClick={(e) => {
           if (e.target === e.currentTarget) handleClose();
         }}
       >
-        <div className={`bg-white dark:bg-slate-900 border border-indigo-500/80 dark:border-indigo-500/60 rounded-2xl p-3 sm:p-4 max-w-2xl w-full shadow-2xl relative max-h-[92vh] flex flex-col mobile-bottom-sheet ${panelClass}`}>
+        <div className={`bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-2xl p-3 sm:p-4 max-w-2xl w-full shadow-2xl relative max-h-[92vh] flex flex-col mobile-bottom-sheet ${panelClass}`}>
           {/* Close Button */}
           <button
             type="button"
             onClick={handleClose}
-            className="absolute top-3.5 right-3.5 p-2 text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center z-10"
+            className="absolute top-3.5 right-3.5 p-2 text-[#64748B] hover:text-[#171D2A] dark:text-[#CBD5E1] dark:hover:text-[#F8FAFC] rounded-xl hover:bg-[#F1F3F5] dark:hover:bg-[#131927] transition-colors cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center z-10"
             title="Close Settings"
           >
             <X className="w-5 h-5" />
           </button>
 
           {/* Compact Modal Header */}
-          <div className="flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800 pb-2 shrink-0 pr-10">
-            <div className="p-1.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-lg border border-indigo-200 dark:border-indigo-800/60 shadow-2xs shrink-0">
-              <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+          <div className="flex items-center gap-2.5 border-b border-[#E2E8F0] dark:border-[#334155] pb-2 shrink-0 pr-10">
+            <div className="p-1.5 bg-[#171D2A] text-white dark:bg-[#131927] dark:text-[#CBD5E1] rounded-lg border border-[#171D2A] dark:border-[#334155] shadow-2xs shrink-0">
+              <Shield className="w-4 h-4" />
             </div>
             <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight">
-                Settings & Offline Data
+              <h2 className="text-sm sm:text-base font-black text-[#171D2A] dark:text-[#F8FAFC] tracking-tight">
+                Settings &amp; Offline Data
               </h2>
               <span className="text-[9px] font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
                 Offline Engine
@@ -574,6 +677,22 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
             {/* MOBILE ACCORDION VIEW (Devices < 768px) */}
             {/* ======================================================== */}
             <div className="block md:hidden space-y-2">
+              {/* 0. APPEARANCE ACCORDION */}
+              <MobileAccordionRow
+                id="mobile-appearance-accordion"
+                icon={isDarkMode ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                iconBgColor="bg-[#F1F3F5] dark:bg-[#131927] text-[#171D2A] dark:text-[#F8FAFC] border-[#E2E8F0] dark:border-[#334155]"
+                title="Appearance"
+                badge={{
+                  label: appearanceBadgeLabel,
+                  variant: 'neutral'
+                }}
+                isOpen={mobileExpandedSection === 'appearance'}
+                onToggle={() => toggleMobileSection('appearance')}
+              >
+                {renderAppearanceControls('mobile')}
+              </MobileAccordionRow>
+
               {/* 1. STOCK DATA ACCORDION */}
               <MobileAccordionRow
                 id="mobile-stock-accordion"
@@ -658,7 +777,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenUploadForStore('store_1', 'Store 1')}
-                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs cursor-pointer"
+                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 id-btn-primary shadow-2xs cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>Upload / Replace</span>
@@ -771,7 +890,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsBarcodeUploadModalOpen(true)}
-                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs cursor-pointer"
+                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 id-btn-primary shadow-2xs cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>Upload / Replace</span>
@@ -910,7 +1029,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsPurchaseUploadModalOpen(true)}
-                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs cursor-pointer"
+                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 id-btn-primary shadow-2xs cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>{purchaseMeta ? 'Replace Master' : 'Upload Master'}</span>
@@ -943,7 +1062,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                 onToggle={() => toggleMobileSection('overrides')}
               >
                 <div className="pt-1">
-                  <BarcodeOverridesManager products={products} isDarkMode={false} />
+                  <BarcodeOverridesManager products={products} isDarkMode={isDarkMode} />
                 </div>
               </MobileAccordionRow>
 
@@ -1017,7 +1136,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenFocusUpload?.('core')}
-                    className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs cursor-pointer"
+                    className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 id-btn-primary shadow-2xs cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>Upload / Replace</span>
@@ -1204,6 +1323,34 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
             {/* DESKTOP EXPANDED CARDS VIEW (Devices >= 768px) */}
             {/* ======================================================== */}
             <div className="hidden md:block space-y-2.5">
+              {/* 0. APPEARANCE CARD */}
+              <div
+                id="admin-appearance-card"
+                className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2.5 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-[#334155] pb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1.5 rounded-lg border shrink-0 flex items-center justify-center bg-[#F1F3F5] dark:bg-[#131927] text-[#171D2A] dark:text-[#F8FAFC] border-[#E2E8F0] dark:border-[#334155]">
+                      {isDarkMode ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                    </div>
+                    <div>
+                      <h3 className="text-xs sm:text-[13px] font-black tracking-wide text-[#171D2A] dark:text-[#F8FAFC] uppercase whitespace-nowrap">
+                        Appearance
+                      </h3>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#CBD5E1]">
+                        Choose Light Mode, Dark Mode, or automatic System Default
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border bg-[#F1F3F5] dark:bg-[#131927] text-[#171D2A] dark:text-[#CBD5E1] border-[#E2E8F0] dark:border-[#334155] shrink-0">
+                    {appearanceBadgeLabel}
+                  </span>
+                </div>
+
+                {renderAppearanceControls('desktop')}
+              </div>
+
               {/* 1. STOCK DATA */}
               <UniformUploadCard
                 id="admin-stock-card"
@@ -1432,18 +1579,18 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
               {/* 3. BARCODE OVERRIDES SECTION */}
               <div
                 id="admin-barcode-overrides-card"
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"
+                className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+                <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-[#334155] pb-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="p-1.5 rounded-lg border shrink-0 flex items-center justify-center bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-800/60">
                       <BookmarkCheck className="w-3.5 h-3.5" />
                     </div>
                     <div>
-                      <h3 className="text-xs sm:text-[13px] font-black tracking-wide text-slate-900 dark:text-white uppercase whitespace-nowrap">
+                      <h3 className="text-xs sm:text-[13px] font-black tracking-wide text-[#171D2A] dark:text-[#F8FAFC] uppercase whitespace-nowrap">
                         Barcode Overrides
                       </h3>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-[11px] text-[#64748B] dark:text-[#CBD5E1]">
                         Saved conflict mapping overrides for store scanning
                       </p>
                     </div>
@@ -1454,7 +1601,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                   </span>
                 </div>
 
-                <BarcodeOverridesManager products={products} isDarkMode={false} />
+                <BarcodeOverridesManager products={products} isDarkMode={isDarkMode} />
               </div>
 
               {/* 4. FOCUS SECTION (CORE FOCUS & NON-CORE FOCUS) */}
@@ -1548,14 +1695,14 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
               {/* 5. OFFLINE APP DATA */}
               <div
                 id="admin-offline-data-card"
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"
+                className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="p-1.5 rounded-lg border shrink-0 flex items-center justify-center bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-rose-100 dark:border-rose-800/60">
                       <RotateCcw className="w-3.5 h-3.5" />
                     </div>
-                    <h3 className="text-xs sm:text-[13px] font-black tracking-wide text-slate-900 dark:text-white uppercase whitespace-nowrap">
+                    <h3 className="text-xs sm:text-[13px] font-black tracking-wide text-[#171D2A] dark:text-[#F8FAFC] uppercase whitespace-nowrap">
                       Offline App Data
                     </h3>
                   </div>
@@ -1579,7 +1726,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmResetApp(false)}
-                        className="px-3 py-1.5 min-h-[38px] sm:min-h-[32px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                        className="px-3 py-1.5 min-h-[38px] sm:min-h-[32px] bg-white dark:bg-[#131927] border border-[#E2E8F0] dark:border-[#334155] hover:bg-[#F1F3F5] dark:hover:bg-[#1E293B] text-[#171D2A] dark:text-[#F8FAFC] rounded-lg text-xs font-semibold cursor-pointer transition-colors"
                       >
                         Cancel
                       </button>
@@ -1600,12 +1747,12 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                 )}
 
                 {/* Short Warning */}
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p className="text-[11px] text-[#64748B] dark:text-[#CBD5E1] leading-relaxed">
                   Deletes all locally stored app data.
                 </p>
 
                 {/* Action */}
-                <div className="flex items-center justify-end pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center justify-end pt-1 border-t border-[#E2E8F0] dark:border-[#334155]">
                   <button
                     type="button"
                     onClick={() => setConfirmResetApp(true)}
@@ -1621,11 +1768,11 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
           </div>
 
           {/* Compact Modal Footer */}
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="pt-2 border-t border-[#E2E8F0] dark:border-[#334155] shrink-0">
             <button
               type="button"
-              onClick={onClose}
-              className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold py-2 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 text-xs min-h-[44px] sm:min-h-[38px]"
+              onClick={handleClose}
+              className="w-full id-btn-primary font-bold py-2 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 text-xs min-h-[44px] sm:min-h-[38px]"
             >
               <span>Close Settings</span>
             </button>

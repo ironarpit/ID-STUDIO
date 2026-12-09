@@ -18,9 +18,9 @@ export const ScanHistory: React.FC<ScanHistoryProps> = ({
   if (history.length === 0) return null;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-1.5 shadow-2xs flex items-center gap-2 overflow-hidden">
-      <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
-        <History className="w-3 h-3 text-indigo-600" />
+    <div className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-lg p-1.5 shadow-2xs flex items-center gap-2 overflow-hidden transition-colors">
+      <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#CBD5E1] shrink-0">
+        <History className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
         <span className="hidden sm:inline">Recent</span>
       </div>
 
@@ -34,14 +34,14 @@ export const ScanHistory: React.FC<ScanHistoryProps> = ({
               onClick={() => onSelectBarcode(item.barcode)}
               className={`shrink-0 px-2 py-0.5 rounded border text-left transition-all cursor-pointer flex items-center gap-1 text-[11px] ${
                 isActive
-                  ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold shadow-2xs'
-                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/70 border-indigo-300 dark:border-indigo-700 text-indigo-900 dark:text-indigo-200 font-bold shadow-2xs'
+                  : 'bg-[#F1F3F5] dark:bg-[#131927] border-[#E2E8F0] dark:border-[#334155] hover:bg-[#E2E8F0]/70 dark:hover:bg-[#1E293B] text-[#171D2A] dark:text-[#F8FAFC]'
               }`}
             >
               {item.found ? (
-                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <AlertCircle className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                <AlertCircle className="w-2.5 h-2.5 text-rose-600 dark:text-rose-400 shrink-0" />
               )}
               <span className="truncate max-w-[100px]">{item.productName || item.barcode}</span>
             </button>
@@ -51,7 +51,7 @@ export const ScanHistory: React.FC<ScanHistoryProps> = ({
 
       <button
         onClick={onClearHistory}
-        className="text-[10px] text-slate-400 hover:text-rose-600 p-0.5 shrink-0 cursor-pointer"
+        className="text-[10px] text-[#64748B] dark:text-[#CBD5E1] hover:text-rose-600 dark:hover:text-rose-400 p-0.5 shrink-0 cursor-pointer"
         title="Clear history"
       >
         <Trash2 className="w-3 h-3" />

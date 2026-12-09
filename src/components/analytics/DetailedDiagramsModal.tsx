@@ -195,12 +195,12 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
     return list;
   }, [allSuppliers, searchTerm, sortBy]);
 
-  const textColor = isDarkMode ? '#f1f5f9' : '#1e293b';
-  const gridColor = isDarkMode ? '#334155' : '#e2e8f0';
+  const textColor = isDarkMode ? '#CBD5E1' : '#171D2A';
+  const gridColor = isDarkMode ? '#334155' : '#E2E8F0';
   const tooltipStyle = {
-    backgroundColor: isDarkMode ? '#0f172a' : '#ffffff',
-    borderColor: isDarkMode ? '#475569' : '#cbd5e1',
-    color: isDarkMode ? '#f8fafc' : '#0f172a',
+    backgroundColor: isDarkMode ? '#171D2A' : '#FFFFFF',
+    borderColor: isDarkMode ? '#334155' : '#E2E8F0',
+    color: isDarkMode ? '#F8FAFC' : '#171D2A',
     borderRadius: '12px',
     boxShadow: '0 10px 15px -3px rgba(0,0,0,0.3)',
     fontSize: '12px'
@@ -281,11 +281,11 @@ export const DetailedDiagramsModal: React.FC<DetailedDiagramsModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#171D2A]/75 dark:bg-black/80 backdrop-blur-xs animate-fade-in">
+      <div className="bg-white dark:bg-[#171D2A] rounded-3xl shadow-2xl border border-[#E2E8F0] dark:border-[#334155] text-[#171D2A] dark:text-[#F8FAFC] w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden">
         
         {/* Modal Header */}
-        <div className="px-4 sm:px-6 pt-3.5 pb-3 bg-slate-900 dark:bg-slate-950 border-b border-slate-800 dark:border-slate-850 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 pt-3.5 pb-3 id-nav-surface bg-[#171D2A] border-b border-slate-700/80 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 overflow-x-auto scrollbar-none">
             {/* 1. Categories Tab */}
             <button

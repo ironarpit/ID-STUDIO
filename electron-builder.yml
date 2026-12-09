@@ -21,13 +21,16 @@ win:
   artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
 
 nsis:
+  guid: d9bde53d-092c-5166-8d06-b20a719ab2ec
   oneClick: false
   perMachine: false
-  allowToChangeInstallationDirectory: true
+  allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: ID STUDIO
+  uninstallDisplayName: "${productName}"
   deleteAppDataOnUninstall: false
+  include: electron/installer.nsh
   installerIcon: electron/icon.ico
   uninstallerIcon: electron/icon.ico
   installerHeaderIcon: electron/icon.ico

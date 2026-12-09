@@ -15,6 +15,7 @@ import { Sidebar } from './components/Sidebar';
 import { Breadcrumbs, VIEW_TITLES } from './components/Breadcrumbs';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { PurchaseContactProvider, PURCHASE_RESPONSIBILITY_CHANGED_EVENT } from './context/PurchaseContactContext';
+import { useTheme } from './context/ThemeContext';
 import { PurchaseContactModal } from './components/PurchaseContactSheet';
 import {
   resolveOfflineBarcode,
@@ -176,9 +177,7 @@ export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('stock_iq');
   const [currentView, setCurrentView] = useState<AnalyticsViewType>('bsmiq_home');
   const [viewHistory, setViewHistory] = useState<AnalyticsViewType[]>([]);
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    return safeStorageGet('stockscan_theme') === 'dark';
-  });
+  const { isDarkMode, toggleLightDark, syncThemeFromStorage } = useTheme();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
@@ -778,15 +777,6 @@ export default function App() {
     safeStorageSet('stockscan_selected_store', selectedStoreId);
   }, [selectedStoreId]);
 
-  useEffect(() => {
-    safeStorageSet('stockscan_theme', isDarkMode ? 'dark' : 'light');
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  }, [isDarkMode]);
-
   // Fast O(1) Barcode lookup map for 10,000+ SKUs
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
@@ -941,7 +931,7 @@ export default function App() {
       setActiveBarcode('');
       setActiveAuditData(null);
 
-      setIsDarkMode(safeStorageGet('stockscan_theme') === 'dark');
+      syncThemeFromStorage();
       window.dispatchEvent(new CustomEvent(PURCHASE_RESPONSIBILITY_CHANGED_EVENT));
 
       showToast(
@@ -1920,7 +1910,7 @@ export default function App() {
   return (
     <PurchaseContactProvider>
     <div className={`h-screen flex flex-col font-sans antialiased overflow-hidden transition-colors ${
-      isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
+      isDarkMode ? 'bg-[#0B0F19] text-[#F8FAFC]' : 'bg-[#F1F3F5] text-[#171D2A]'
     }`}>
       {/* Top Main Header */}
       <Header
@@ -1940,7 +1930,7 @@ export default function App() {
         isSidebarCollapsed={isSidebarCollapsed}
         onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         isDarkMode={isDarkMode}
-        onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+        onToggleDarkMode={toggleLightDark}
         onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
       />
 
@@ -1958,7 +1948,7 @@ export default function App() {
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
           isDarkMode={isDarkMode}
-          onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+          onToggleDarkMode={toggleLightDark}
           onOpenAdminConsole={() => setIsAdminSettingsOpen(true)}
           reportMeta={reportMeta}
           hasActiveAudit={!!activeAuditData}
@@ -1989,7 +1979,7 @@ export default function App() {
           {/* Persistent Store Floor Barcode Search & Quick Actions Bar */}
           {!isFloorViewType(currentView) && !isFocusViewType(currentView) && !isCustomerViewType(currentView) && (
             <div className={`p-3 border-b shadow-2xs ${
-              isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
             }`}>
               <SearchInput
                 products={effectiveProducts}
@@ -2940,7 +2930,7 @@ export default function App() {
       {/* Unsaved Scan Protection Modal */}
       {unsavedScanModalOpen && pendingScannedProduct && (
         <div className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />

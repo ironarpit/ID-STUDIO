@@ -291,7 +291,7 @@ export const DataSafetySection: React.FC<DataSafetySectionProps> = ({
       )}
 
       {/* Last Verified Backup Summary Row */}
-      <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+      <div className="bg-[#F1F3F5]/80 dark:bg-[#131927] border border-[#E2E8F0] dark:border-[#334155] rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <div
             className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 border ${
@@ -527,7 +527,7 @@ export const DataSafetySection: React.FC<DataSafetySectionProps> = ({
             }
           }}
           disabled={isBusy}
-          className="min-h-[38px] sm:min-h-[34px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs disabled:opacity-50 flex-1 sm:flex-initial"
+          className="min-h-[38px] sm:min-h-[34px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer id-btn-primary shadow-2xs disabled:opacity-50 flex-1 sm:flex-initial"
         >
           {busyMode === 'inspect' ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -547,7 +547,7 @@ export const DataSafetySection: React.FC<DataSafetySectionProps> = ({
   return (
     <div
       id="admin-data-safety-card"
-      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"
+      className="bg-white dark:bg-[#171D2A] border border-[#E2E8F0] dark:border-[#334155] rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 transition-colors"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">

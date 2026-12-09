@@ -93,14 +93,14 @@ export function RetailCharts({
     ];
   }, [analyticsMap]);
 
-  const textColor = isDarkMode ? '#cbd5e1' : '#475569';
-  const gridColor = isDarkMode ? '#334155' : '#f1f5f9';
+  const textColor = isDarkMode ? '#CBD5E1' : '#64748B';
+  const gridColor = isDarkMode ? '#334155' : '#E2E8F0';
   const tooltipStyle = {
-    backgroundColor: isDarkMode ? '#0f172a' : '#ffffff',
-    borderColor: isDarkMode ? '#334155' : '#e2e8f0',
-    color: isDarkMode ? '#f8fafc' : '#0f172a',
+    backgroundColor: isDarkMode ? '#171D2A' : '#FFFFFF',
+    borderColor: isDarkMode ? '#334155' : '#E2E8F0',
+    color: isDarkMode ? '#F8FAFC' : '#171D2A',
     borderRadius: '10px',
-    boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
     fontSize: '11px',
     padding: '8px 12px'
   };
@@ -164,7 +164,7 @@ export function RetailCharts({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {/* Card 1: Category Valuation */}
         <div className={`p-3.5 rounded-xl border flex flex-col justify-between ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         } shadow-xs transition-all`}>
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -229,7 +229,7 @@ export function RetailCharts({
 
         {/* Card 2: ABC Matrix / Classification */}
         <div className={`p-3.5 rounded-xl border flex flex-col justify-between ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         } shadow-xs transition-all`}>
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -297,7 +297,7 @@ export function RetailCharts({
 
         {/* Card 3: Stock Health Condition */}
         <div className={`p-3.5 rounded-xl border flex flex-col justify-between ${
-          isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         } shadow-xs transition-all md:col-span-2 lg:col-span-1`}>
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="flex items-center gap-1.5 min-w-0">

@@ -78,7 +78,11 @@ export function verifyIndexedDbSafetyContent(source: string): void {
   }
 }
 
-export function verifyElectronIdentityContent(mainTs: string, builderYml: string): void {
+export function verifyElectronIdentityContent(
+  mainTs: string,
+  builderYml: string,
+  installerNsh?: string
+): void {
   if (!/const\s+APP_NAME\s*=\s*['"]ID STUDIO['"]/.test(mainTs)) {
     throw new Error("Electron APP_NAME must remain 'ID STUDIO'.");
   }
@@ -101,8 +105,52 @@ export function verifyElectronIdentityContent(mainTs: string, builderYml: string
   if (!/^\s*-\s*target:\s*nsis\s*$/m.test(builderYml)) {
     throw new Error('electron-builder.yml must retain Windows NSIS target.');
   }
+  if (!/^\s*guid:\s*d9bde53d-092c-5166-8d06-b20a719ab2ec\s*$/m.test(builderYml)) {
+    throw new Error(
+      'electron-builder.yml nsis.guid must stay pinned to d9bde53d-092c-5166-8d06-b20a719ab2ec (UUIDv5 of com.ironarpit.idstudio).'
+    );
+  }
+  if (!/^\s*oneClick:\s*false\s*$/m.test(builderYml)) {
+    throw new Error(
+      'electron-builder.yml must retain oneClick: false so Windows install folder name stays ID STUDIO rather than package.json name.'
+    );
+  }
+  if (!/^\s*perMachine:\s*false\s*$/m.test(builderYml)) {
+    throw new Error('electron-builder.yml must retain perMachine: false.');
+  }
+  if (!/^\s*allowToChangeInstallationDirectory:\s*false\s*$/m.test(builderYml)) {
+    throw new Error(
+      'electron-builder.yml must set allowToChangeInstallationDirectory: false to prevent duplicate installations in alternate folders.'
+    );
+  }
+  if (!/^\s*uninstallDisplayName:\s*["']\$\{productName\}["']\s*$/m.test(builderYml)) {
+    throw new Error(
+      'electron-builder.yml must set uninstallDisplayName: "${productName}" so Windows Settings keeps a single ID STUDIO app entry across versions.'
+    );
+  }
   if (!/^\s*deleteAppDataOnUninstall:\s*false\s*$/m.test(builderYml)) {
     throw new Error('electron-builder.yml must retain deleteAppDataOnUninstall: false.');
+  }
+  if (!/^\s*include:\s*electron\/installer\.nsh\s*$/m.test(builderYml)) {
+    throw new Error('electron-builder.yml must include electron/installer.nsh for consistent upgrade scope handling.');
+  }
+
+  if (installerNsh !== undefined) {
+    if (!installerNsh.includes('!macro customInstallMode') || !installerNsh.includes('!ifndef BUILD_UNINSTALLER')) {
+      throw new Error('electron/installer.nsh must define customInstallMode guarded by !ifndef BUILD_UNINSTALLER.');
+    }
+    if (
+      !installerNsh.includes('$hasPerMachineInstallation') ||
+      !installerNsh.includes('$isForceMachineInstall') ||
+      !installerNsh.includes('$isForceCurrentInstall')
+    ) {
+      throw new Error(
+        'electron/installer.nsh must deterministically resolve existing HKLM/HKCU install scope via customInstallMode.'
+      );
+    }
+    if (/\$APPDATA/i.test(installerNsh.replace(/^;.*$/gm, '')) && /RMDir|Delete/i.test(installerNsh.replace(/^;.*$/gm, ''))) {
+      throw new Error('electron/installer.nsh must never delete or wipe $APPDATA.');
+    }
   }
 }
 
@@ -219,10 +267,11 @@ export function verifyUpdateSafety(options: VerifyOptions = {}): VerifyResult {
   }
 
   if (mode === 'all' || mode === 'windows') {
-    runCheck('Electron Windows identity, origin (app://idstudio) & partition (persist:idstudio)', () => {
+    runCheck('Electron Windows identity, NSIS upgrade hooks, origin (app://idstudio) & partition (persist:idstudio)', () => {
       const mainTs = readText(rootDir, 'electron/main.ts');
       const builderYml = readText(rootDir, 'electron-builder.yml');
-      verifyElectronIdentityContent(mainTs, builderYml);
+      const installerNsh = readText(rootDir, 'electron/installer.nsh');
+      verifyElectronIdentityContent(mainTs, builderYml, installerNsh);
     });
   }
 
