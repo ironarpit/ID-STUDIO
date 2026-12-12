@@ -192,13 +192,116 @@ export function normalizeMobileSearchQuery(query: string): string {
   return digits;
 }
 
-function getLocalDateKey(isoOrDate: string | Date): string {
-  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
-  if (Number.isNaN(d.getTime())) return '';
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+export function formatBusinessDateDDMMYYYY(businessDate: string): string {
+  const trimmed = (businessDate || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return trimmed || '—';
+  return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+/**
+ * Resolves a visit row's IST business date for same-day deduplication, deriving it
+ * from the original entry timestamp when available so visits saved under the legacy
+ * noon cutoff cannot cause false duplicates or misses before the backfill finishes.
+ */
+export function resolveVisitBusinessDateForSameDayCheck(
+  visit: Pick<CustomerVisitRecord, 'registrationDate' | 'createdAt' | 'businessDate'>
+): string {
+  const sourceDate = visit.registrationDate || visit.createdAt || '';
+  if (sourceDate) {
+    const derived = getBusinessDateIST(sourceDate);
+    if (derived) return derived;
+  }
+  return (visit.businessDate || '').trim();
+}
+
+export interface CustomerVisitFilterOptions {
+  searchQuery?: string;
+  showAllDates: boolean;
+  selectedBusinessDate: string;
+  consentFilter?: 'all' | WhatsAppConsentStatus;
+  statusFilter?: 'all' | CustomerStatus;
+  communityFilter?: 'all' | 'channel_following' | 'group_joined' | 'unknown_only';
+}
+
+export function matchesCustomerVisitFilter(
+  visit: CustomerVisitRecord,
+  customer: CustomerRecord | null,
+  displayMobile: string,
+  options: CustomerVisitFilterOptions
+): boolean {
+  const q = (options.searchQuery || '').trim().toLowerCase();
+  const mobileDigits = q ? normalizeMobileSearchQuery(q) : '';
+
+  if (q) {
+    // Searching ignores the single business date filter so all visits for matching customers appear
+    const matchesVisitName = (visit.name || '').toLowerCase().includes(q);
+    const matchesProfileName = (customer?.name || '').toLowerCase().includes(q);
+    const matchesId = (visit.customer_id || '').toLowerCase().includes(q);
+    const matchesMob =
+      (Boolean(mobileDigits) && (visit.normalized_mobile || '').includes(mobileDigits)) ||
+      displayMobile.toLowerCase().includes(q);
+    if (!matchesVisitName && !matchesProfileName && !matchesId && !matchesMob) {
+      return false;
+    }
+  } else if (!options.showAllDates && options.selectedBusinessDate) {
+    if ((visit.businessDate || '').trim() !== options.selectedBusinessDate.trim()) {
+      return false;
+    }
+  }
+
+  const consentFilter = options.consentFilter || 'all';
+  const statusFilter = options.statusFilter || 'all';
+  const communityFilter = options.communityFilter || 'all';
+
+  if (consentFilter !== 'all' && customer?.whatsappConsent !== consentFilter) return false;
+  if (statusFilter !== 'all' && customer?.status !== statusFilter) return false;
+
+  if (
+    communityFilter === 'channel_following' &&
+    customer?.whatsappChannelStatus !== 'following'
+  ) {
+    return false;
+  }
+  if (communityFilter === 'group_joined' && customer?.whatsappGroupStatus !== 'joined') {
+    return false;
+  }
+  if (
+    communityFilter === 'unknown_only' &&
+    (!customer ||
+      customer.whatsappChannelStatus !== 'unknown' ||
+      customer.whatsappGroupStatus !== 'unknown')
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+export function getUniqueCustomerIdsFromVisits(
+  visits: Array<Pick<CustomerVisitRecord, 'customer_id'>>
+): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const visit of visits) {
+    const id = (visit.customer_id || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+export function canConfirmCustomerDelete(params: {
+  mode: 'single' | 'selected' | 'all';
+  targetCount: number;
+  typedText: string;
+}): boolean {
+  if (params.targetCount <= 0) return false;
+  if (params.mode === 'all') {
+    return params.typedText.trim() === 'DELETE';
+  }
+  return true;
 }
 
 function getLocalMonthKey(isoOrDate: string | Date): string {
@@ -213,7 +316,7 @@ export function computeCustomerDashboardStats(
   customers: CustomerRecord[],
   now: Date = new Date()
 ): CustomerDashboardStats {
-  const todayKey = getLocalDateKey(now);
+  const todayBusinessDate = getBusinessDateIST(now);
   const monthKey = getLocalMonthKey(now);
 
   let activeCustomers = 0;
@@ -233,9 +336,13 @@ export function computeCustomerDashboardStats(
     if (c.whatsappGroupStatus === 'joined') groupJoinedCount++;
 
     const regDate = c.registrationDate || c.createdAt;
-    if (regDate) {
-      if (getLocalDateKey(regDate) === todayKey) newTodayCount++;
-      if (getLocalMonthKey(regDate) === monthKey) newThisMonthCount++;
+    const customerBusinessDate =
+      (c.businessDate || '').trim() || (regDate ? getBusinessDateIST(regDate) : '');
+    if (customerBusinessDate && customerBusinessDate === todayBusinessDate) {
+      newTodayCount++;
+    }
+    if (regDate && getLocalMonthKey(regDate) === monthKey) {
+      newThisMonthCount++;
     }
   }
 
@@ -605,7 +712,7 @@ export async function registerCustomerVisit(
       });
 
       const sameDayVisit = existingVisits.find(
-        (v) => (v.businessDate || '').trim() === businessDate
+        (v) => resolveVisitBusinessDateForSameDayCheck(v) === businessDate
       );
       if (sameDayVisit) {
         return {
@@ -792,6 +899,7 @@ export async function registerCustomer(
 const STORE_META_NAME = 'meta';
 const BUSINESS_DATE_V2_META_KEY = 'customer_business_date_v2_corrected';
 const BUSINESS_DATE_V2_STORAGE_KEY = 'bsm_customer_business_date_v2_corrected';
+export const BUSINESS_DATE_MIDNIGHT_V1_META_KEY = 'business_date_midnight_v1';
 
 export interface BusinessDateBackfillSample {
   id: string;
@@ -840,8 +948,8 @@ export async function backfillCustomerBusinessDatesDB(): Promise<BusinessDateBac
           })
         : false;
 
-      // Run a one-time recomputation for the corrected IST noon rule (before noon = previous day).
-      // Subsequent runs only populate records missing businessDate so later repeat visits are preserved.
+      // Run a one-time recomputation using the IST midnight-to-midnight calendar day rule.
+      // Subsequent runs only populate records missing businessDate.
       const needsOneTimeCorrection = !doneInLocalStorage && !doneInMeta;
 
       const allCustomers = await new Promise<CustomerRecord[]>((resolve, reject) => {
@@ -932,6 +1040,172 @@ export async function backfillCustomerBusinessDatesDB(): Promise<BusinessDateBac
       };
     } catch (err) {
       console.error('Failed to backfill customer business dates:', err);
+      return emptyResult;
+    }
+  });
+}
+
+export interface MidnightBusinessDateBackfillResult {
+  alreadyCompleted: boolean;
+  visitsUpdated: number;
+  customersUpdated: number;
+  totalUpdated: number;
+  samples: BusinessDateBackfillSample[];
+}
+
+/**
+ * Idempotent, non-destructive one-time startup backfill keyed by meta entry
+ * `business_date_midnight_v1`. Recomputes `businessDate` from each row's original
+ * entry timestamp (`registrationDate || createdAt`) using the midnight-to-midnight
+ * IST rule across `visits` and any `customers` row that has a `businessDate` field.
+ * Leaves all IDs, names, mobiles, timestamps, and other fields intact, and never deletes rows.
+ */
+export async function backfillBusinessDatesToMidnightISTDB(): Promise<MidnightBusinessDateBackfillResult> {
+  return runWithCustomerWriteLock(async () => {
+    const emptyResult: MidnightBusinessDateBackfillResult = {
+      alreadyCompleted: false,
+      visitsUpdated: 0,
+      customersUpdated: 0,
+      totalUpdated: 0,
+      samples: [],
+    };
+    try {
+      const db = await openDB();
+      const hasVisits = db.objectStoreNames.contains(STORE_VISITS);
+      const hasCustomers = db.objectStoreNames.contains(STORE_CUSTOMERS);
+      const hasMeta = db.objectStoreNames.contains(STORE_META_NAME);
+      if (!hasVisits && !hasCustomers) return emptyResult;
+
+      const storeNames: string[] = [];
+      if (hasVisits) storeNames.push(STORE_VISITS);
+      if (hasCustomers) storeNames.push(STORE_CUSTOMERS);
+      if (hasMeta) storeNames.push(STORE_META_NAME);
+
+      const result = await new Promise<MidnightBusinessDateBackfillResult>((resolve, reject) => {
+        const tx = db.transaction(storeNames, 'readwrite');
+        const visitsStore = hasVisits ? tx.objectStore(STORE_VISITS) : null;
+        const customersStore = hasCustomers ? tx.objectStore(STORE_CUSTOMERS) : null;
+        const metaStore = hasMeta ? tx.objectStore(STORE_META_NAME) : null;
+
+        let alreadyCompleted = false;
+        let visitsUpdated = 0;
+        let customersUpdated = 0;
+        const samples: BusinessDateBackfillSample[] = [];
+
+        const finishWithFlag = () => {
+          if (metaStore) {
+            metaStore.put(true, BUSINESS_DATE_MIDNIGHT_V1_META_KEY);
+          }
+        };
+
+        const processCustomers = () => {
+          if (!customersStore) {
+            finishWithFlag();
+            return;
+          }
+          const custReq = customersStore.getAll();
+          custReq.onsuccess = () => {
+            const allCustomers = (custReq.result || []) as CustomerRecord[];
+            for (const cust of allCustomers) {
+              if (!cust || typeof cust.businessDate !== 'string') continue;
+              const sourceDate = cust.registrationDate || cust.createdAt || '';
+              const parsedMs = sourceDate ? new Date(sourceDate).getTime() : Number.NaN;
+              if (Number.isNaN(parsedMs)) continue;
+              const nextBusinessDate = getBusinessDateIST(parsedMs);
+              if (nextBusinessDate && cust.businessDate !== nextBusinessDate) {
+                customersStore.put({
+                  ...cust,
+                  businessDate: nextBusinessDate,
+                });
+                customersUpdated++;
+                if (samples.length < 10) {
+                  samples.push({
+                    id: cust.id,
+                    sourceDate,
+                    before: cust.businessDate,
+                    after: nextBusinessDate,
+                  });
+                }
+              }
+            }
+            finishWithFlag();
+          };
+        };
+
+        const processVisits = () => {
+          if (!visitsStore) {
+            processCustomers();
+            return;
+          }
+          const visitsReq = visitsStore.getAll();
+          visitsReq.onsuccess = () => {
+            const allVisits = (visitsReq.result || []) as CustomerVisitRecord[];
+            for (const visit of allVisits) {
+              if (!visit) continue;
+              const sourceDate = visit.registrationDate || visit.createdAt || '';
+              const parsedMs = sourceDate ? new Date(sourceDate).getTime() : Number.NaN;
+              if (Number.isNaN(parsedMs)) continue;
+              const nextBusinessDate = getBusinessDateIST(parsedMs);
+              if (nextBusinessDate && visit.businessDate !== nextBusinessDate) {
+                visitsStore.put({
+                  ...visit,
+                  businessDate: nextBusinessDate,
+                });
+                visitsUpdated++;
+                if (samples.length < 10) {
+                  samples.push({
+                    id: visit.visit_id,
+                    sourceDate,
+                    before: visit.businessDate,
+                    after: nextBusinessDate,
+                  });
+                }
+              }
+            }
+            processCustomers();
+          };
+        };
+
+        if (metaStore) {
+          const flagReq = metaStore.get(BUSINESS_DATE_MIDNIGHT_V1_META_KEY);
+          flagReq.onsuccess = () => {
+            if (flagReq.result === true) {
+              alreadyCompleted = true;
+              return;
+            }
+            processVisits();
+          };
+        } else {
+          processVisits();
+        }
+
+        tx.oncomplete = () =>
+          resolve({
+            alreadyCompleted,
+            visitsUpdated,
+            customersUpdated,
+            totalUpdated: visitsUpdated + customersUpdated,
+            samples,
+          });
+        tx.onerror = () =>
+          reject(tx.error || new Error('Midnight business date backfill transaction failed.'));
+        tx.onabort = () =>
+          reject(tx.error || new Error('Midnight business date backfill transaction aborted.'));
+      });
+
+      if (!result.alreadyCompleted) {
+        console.info(
+          `[Connect IQ] Backfill ${BUSINESS_DATE_MIDNIGHT_V1_META_KEY} complete: ${result.visitsUpdated} visit(s) and ${result.customersUpdated} customer(s) updated (${result.totalUpdated} total).`
+        );
+      }
+
+      if (result.totalUpdated > 0) {
+        emitCustomersChanged();
+      }
+
+      return result;
+    } catch (err) {
+      console.error('Failed to backfill midnight IST business dates:', err);
       return emptyResult;
     }
   });
@@ -1127,6 +1401,100 @@ export async function updateCustomerAuthorized(
   });
 }
 
+export interface DeleteCustomersResult {
+  deletedCustomers: number;
+  deletedVisits: number;
+  deletedCustomerIds: string[];
+}
+
+/**
+ * Deletes one or more customers and all of their visit rows inside a single
+ * IndexedDB readwrite transaction scoped strictly to `customers` and `visits`.
+ * Other object stores are never opened or modified.
+ */
+export async function deleteCustomersAuthorized(
+  customerIds: string[],
+  options: { authorized: boolean }
+): Promise<DeleteCustomersResult> {
+  if (!options?.authorized) {
+    throw new Error('Explicit authorization is required to delete a customer record.');
+  }
+
+  const uniqueIds = Array.from(
+    new Set((customerIds || []).map((id) => (id || '').trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) {
+    return { deletedCustomers: 0, deletedVisits: 0, deletedCustomerIds: [] };
+  }
+
+  return runWithCustomerWriteLock(async () => {
+    const db = await openDB();
+    if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) {
+      return { deletedCustomers: 0, deletedVisits: 0, deletedCustomerIds: [] };
+    }
+
+    const hasVisits = db.objectStoreNames.contains(STORE_VISITS);
+    const storeNames = hasVisits ? [STORE_CUSTOMERS, STORE_VISITS] : [STORE_CUSTOMERS];
+
+    const result = await new Promise<DeleteCustomersResult>((resolve, reject) => {
+      const tx = db.transaction(storeNames, 'readwrite');
+      const customersStore = tx.objectStore(STORE_CUSTOMERS);
+      const visitsStore = hasVisits ? tx.objectStore(STORE_VISITS) : null;
+
+      const idSet = new Set(uniqueIds);
+      const mobileSet = new Set<string>();
+      const deletedCustomerIds: string[] = [];
+      let deletedVisits = 0;
+
+      const getCustomersReq = customersStore.getAll();
+      getCustomersReq.onsuccess = () => {
+        const allCustomers = (getCustomersReq.result || []) as CustomerRecord[];
+        for (const customer of allCustomers) {
+          if (customer.id && idSet.has(customer.id)) {
+            deletedCustomerIds.push(customer.id);
+            if (customer.normalizedMobile) {
+              mobileSet.add(customer.normalizedMobile);
+            }
+            customersStore.delete(customer.id);
+          }
+        }
+
+        if (visitsStore) {
+          const getVisitsReq = visitsStore.getAll();
+          getVisitsReq.onsuccess = () => {
+            const allVisits = (getVisitsReq.result || []) as CustomerVisitRecord[];
+            for (const visit of allVisits) {
+              const matchesId = Boolean(visit.customer_id && idSet.has(visit.customer_id));
+              const matchesMobile = Boolean(
+                visit.normalized_mobile && mobileSet.has(visit.normalized_mobile)
+              );
+              if (matchesId || matchesMobile) {
+                visitsStore.delete(visit.visit_id);
+                deletedVisits++;
+              }
+            }
+          };
+        }
+      };
+
+      tx.oncomplete = () =>
+        resolve({
+          deletedCustomers: deletedCustomerIds.length,
+          deletedVisits,
+          deletedCustomerIds,
+        });
+      tx.onerror = () => reject(tx.error || new Error('Failed to delete customer record.'));
+      tx.onabort = () => reject(tx.error || new Error('Customer delete transaction was aborted.'));
+    });
+
+    if (result.deletedCustomers > 0 || result.deletedVisits > 0) {
+      emitCustomersChanged();
+    }
+
+    return result;
+  });
+}
+
 export async function deleteCustomerAuthorized(
   customerId: string,
   options: { authorized: boolean }
@@ -1135,59 +1503,7 @@ export async function deleteCustomerAuthorized(
     throw new Error('Explicit authorization is required to delete a customer record.');
   }
   if (!customerId) return;
-
-  return runWithCustomerWriteLock(async () => {
-    const db = await openDB();
-    if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) return;
-
-    const hasVisits = db.objectStoreNames.contains(STORE_VISITS);
-    const storeNames = hasVisits
-      ? [STORE_CUSTOMERS, STORE_VISITS, STORE_CUSTOMER_ACTIVITY]
-      : [STORE_CUSTOMERS, STORE_CUSTOMER_ACTIVITY];
-    const tx = db.transaction(storeNames, 'readwrite');
-    const customersStore = tx.objectStore(STORE_CUSTOMERS);
-    const visitsStore = hasVisits ? tx.objectStore(STORE_VISITS) : null;
-    const activityStore = tx.objectStore(STORE_CUSTOMER_ACTIVITY);
-
-    const existing = await new Promise<CustomerRecord | undefined>((resolve) => {
-      const getReq = customersStore.get(customerId);
-      getReq.onsuccess = () => resolve(getReq.result as CustomerRecord | undefined);
-      getReq.onerror = () => resolve(undefined);
-    });
-
-    customersStore.delete(customerId);
-
-    if (visitsStore && existing?.normalizedMobile && visitsStore.indexNames.contains('normalized_mobile')) {
-      const vIdx = visitsStore.index('normalized_mobile');
-      const vReq = vIdx.getAll(existing.normalizedMobile);
-      vReq.onsuccess = () => {
-        const visits = (vReq.result || []) as CustomerVisitRecord[];
-        for (const v of visits) {
-          if (v.customer_id === customerId || v.normalized_mobile === existing.normalizedMobile) {
-            visitsStore.delete(v.visit_id);
-          }
-        }
-      };
-    }
-
-    if (activityStore.indexNames.contains('customerId')) {
-      const idx = activityStore.index('customerId');
-      const keysReq = idx.getAllKeys(customerId);
-      keysReq.onsuccess = () => {
-        const keys = keysReq.result || [];
-        for (const k of keys) {
-          activityStore.delete(k);
-        }
-      };
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('Failed to delete customer record.'));
-    });
-
-    emitCustomersChanged();
-  });
+  await deleteCustomersAuthorized([customerId], options);
 }
 
 export async function getCustomerActivityHistory(customerId: string): Promise<CustomerActivityEntry[]> {

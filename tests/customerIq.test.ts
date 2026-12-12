@@ -15,11 +15,18 @@ import {
   openDB,
 } from '../src/utils/indexedDB';
 import {
+  BUSINESS_DATE_MIDNIGHT_V1_META_KEY,
   DuplicateCustomerError,
+  backfillBusinessDatesToMidnightISTDB,
   backfillCustomerBusinessDatesDB,
+  canConfirmCustomerDelete,
   computeCustomerDashboardStats,
   deleteCustomerAuthorized,
+  deleteCustomersAuthorized,
   findCustomerByMobile,
+  formatBusinessDateDDMMYYYY,
+  getUniqueCustomerIdsFromVisits,
+  matchesCustomerVisitFilter,
   getAllCustomers,
   getAllVisits,
   getCustomerActivityHistory,
@@ -478,21 +485,23 @@ test('Multi-device merge detects duplicates, invalid rows, and protects conflict
   closeCachedDBConnection();
 });
 
-test('getBusinessDateIST applies IST (UTC+05:30) 12:00 PM cutoff where before noon is previous day and noon or later is same day', () => {
-  // 2026-12-11 11:50 AM IST = 2026-12-11T06:20:00Z -> previous day
-  assert.equal(getBusinessDateIST('2026-12-11T06:20:00.000Z'), '2026-12-10');
-  // 2026-12-11 11:59 AM IST = 2026-12-11T06:29:00Z -> previous day
-  assert.equal(getBusinessDateIST('2026-12-11T06:29:00.000Z'), '2026-12-10');
-  // 2026-12-11 12:00 PM IST = 2026-12-11T06:30:00Z -> same day
-  assert.equal(getBusinessDateIST('2026-12-11T06:30:00.000Z'), '2026-12-11');
-  // 2026-12-11 12:10 PM IST = 2026-12-11T06:40:00Z -> same day
+test('getBusinessDateIST returns the IST (Asia/Kolkata, midnight-to-midnight) calendar date', () => {
+  // 10-12-2026 11:00 IST = 2026-12-10T05:30:00Z -> 2026-12-10
+  assert.equal(getBusinessDateIST('2026-12-10T05:30:00.000Z'), '2026-12-10');
+  // 11-12-2026 11:50 IST = 2026-12-11T06:20:00Z -> 2026-12-11
+  assert.equal(getBusinessDateIST('2026-12-11T06:20:00.000Z'), '2026-12-11');
+  // 11-12-2026 12:10 IST = 2026-12-11T06:40:00Z -> 2026-12-11
   assert.equal(getBusinessDateIST('2026-12-11T06:40:00.000Z'), '2026-12-11');
-  // 2026-12-11 11:59 PM IST = 2026-12-11T18:29:00Z -> same day
+  // 11-12-2026 23:59 IST = 2026-12-11T18:29:00Z -> 2026-12-11
   assert.equal(getBusinessDateIST('2026-12-11T18:29:00.000Z'), '2026-12-11');
-  // Midnight IST (2026-12-12 12:00 AM IST = 2026-12-11T18:30:00Z) -> previous day
-  assert.equal(getBusinessDateIST('2026-12-11T18:30:00.000Z'), '2026-12-11');
-  // Year boundary (2026-01-01 05:30 AM IST = 2026-01-01T00:00:00Z) -> 2025-12-31
-  assert.equal(getBusinessDateIST('2026-01-01T00:00:00.000Z'), '2025-12-31');
+  // 12-12-2026 00:00 IST = 2026-12-11T18:30:00Z -> 2026-12-12
+  assert.equal(getBusinessDateIST('2026-12-11T18:30:00.000Z'), '2026-12-12');
+  // 12-12-2026 10:34 IST = 2026-12-12T05:04:00Z -> 2026-12-12
+  assert.equal(getBusinessDateIST('2026-12-12T05:04:00.000Z'), '2026-12-12');
+  // Year boundary in IST
+  assert.equal(getBusinessDateIST('2025-12-31T18:29:00.000Z'), '2025-12-31');
+  assert.equal(getBusinessDateIST('2025-12-31T18:30:00.000Z'), '2026-01-01');
+  assert.equal(getBusinessDateIST('2026-01-01T00:00:00.000Z'), '2026-01-01');
 });
 
 test('registerCustomerVisit logs a new visit on a different business date, preserves old visit names, and updates customer.name/updatedAt only when name changes', async () => {
@@ -566,8 +575,8 @@ test('backfillCustomerBusinessDatesDB recomputes existing businessDate once with
       normalizedMobile: '9810000001',
       displayMobile: '+91 98100 00001',
       status: 'active',
-      registrationDate: '2026-12-11T06:20:00.000Z', // 11:50 AM IST (old wrong: 2026-12-11 -> new: 2026-12-10)
-      businessDate: '2026-12-11',
+      registrationDate: '2026-12-11T06:20:00.000Z', // 11:50 AM IST (old noon rule: 2026-12-10 -> new midnight rule: 2026-12-11)
+      businessDate: '2026-12-10',
       registrationSource: 'billing_counter',
       whatsappConsent: 'yes',
       consentDate: '2026-12-11T06:20:00.000Z',
@@ -632,7 +641,7 @@ test('backfillCustomerBusinessDatesDB recomputes existing businessDate once with
   const afterFirst = new Map((await getAllCustomers()).map((c) => [c.id, c]));
   assert.deepEqual(afterFirst.get('CUST-OLD-MORNING'), {
     ...seededRecords[0],
-    businessDate: '2026-12-10',
+    businessDate: '2026-12-11',
   });
   assert.deepEqual(afterFirst.get('CUST-OLD-AFTERNOON'), {
     ...seededRecords[1],
@@ -773,15 +782,15 @@ test('IndexedDB migration from v18 to v19 keeps all customers, copies 1 visit ea
   closeCachedDBConnection();
 });
 
-test('Per-visit logging, 5-column IST CSV export, noon cutoff, multi-visit counts, same-day deduplication, and empty-date header-only export', async () => {
+test('Per-visit logging, 5-column IST CSV export, midnight IST rule, multi-visit counts, same-day deduplication, and empty-date header-only export', async () => {
   installFreshFakeIndexedDb();
 
-  // Customer A: visits on 10 Dec before noon IST (11:00 AM IST -> businessDate 2026-12-09) and 11 Dec 12:30 PM IST (2026-12-11)
+  // Customer A: visits on 10 Dec 11:00 IST (businessDate 2026-12-10) and 11 Dec 12:30 IST (2026-12-11)
   await registerCustomerVisit({
     name: 'Asha Mehta',
     mobile: '9825011101',
     whatsappConsent: 'yes',
-    registrationDate: '2026-12-10T05:30:00.000Z', // 10-12-2026 11:00 IST -> 2026-12-09
+    registrationDate: '2026-12-10T05:30:00.000Z', // 10-12-2026 11:00 IST -> 2026-12-10
   });
   await registerCustomerVisit({
     name: 'Asha Mehta',
@@ -801,15 +810,15 @@ test('Per-visit logging, 5-column IST CSV export, noon cutoff, multi-visit count
   assert.equal(dupSameDay.message, 'already registered today');
   assert.equal((await getVisitsByMobile('9825011101')).length, 2);
 
-  // Customer B: 11 Dec at 11:50 AM IST -> businessDate 2026-12-10
+  // Customer B: 11 Dec at 11:50 IST -> businessDate 2026-12-11
   await registerCustomerVisit({
     name: 'Bhavesh Joshi',
     mobile: '9825011102',
     whatsappConsent: 'yes',
-    registrationDate: '2026-12-11T06:20:00.000Z', // 11-12-2026 11:50 IST -> 2026-12-10
+    registrationDate: '2026-12-11T06:20:00.000Z', // 11-12-2026 11:50 IST -> 2026-12-11
   });
 
-  // Customer C: 11 Dec at 12:10 PM IST -> businessDate 2026-12-11
+  // Customer C: 11 Dec at 12:10 IST -> businessDate 2026-12-11
   await registerCustomerVisit({
     name: 'Ramesh Patel',
     mobile: '9825011103',
@@ -834,7 +843,7 @@ test('Per-visit logging, 5-column IST CSV export, noon cutoff, multi-visit count
   }
 
   assert.equal((await getVisitsByMobile('9825011104')).length, 5);
-  assert.equal((await getVisitsByBusinessDate('2026-12-11')).length, 3);
+  assert.equal((await getVisitsByBusinessDate('2026-12-11')).length, 4);
 
   const exportDateRef = new Date('2026-12-11T10:00:00.000Z');
   assert.equal(buildCustomerExportFileName('2026-12-11', exportDateRef), 'customers_2026-12-11_2026-12-11.csv');
@@ -845,27 +854,27 @@ test('Per-visit logging, 5-column IST CSV export, noon cutoff, multi-visit count
   assert.equal(allCustomers.length, 4);
   assert.equal(allVisits.length, 9);
 
-  // Business date 2026-12-09 -> Asha's 10 Dec 11:00 AM IST visit (visit_count = 2) and Neha's visit (visit_count = 5)
+  // Business date 2026-12-09 -> Neha's visit only (visit_count = 5)
   const dec09Csv = buildVisitExportCsv(allVisits, allCustomers, '2026-12-09');
-  assert.equal(dec09Csv.rowsWritten, 2);
+  assert.equal(dec09Csv.rowsWritten, 1);
   assert.deepEqual(dec09Csv.content.slice(1).split(/\r?\n/), [
     'name,mobile_number,entry_time_ist,business_date,visit_count',
     'Neha Shah,+91 98250 11104,09-12-2026 13:30,2026-12-09,5',
-    'Asha Mehta,+91 98250 11101,10-12-2026 11:00,2026-12-09,2',
   ]);
 
-  // Business date 2026-12-10 -> Neha (5) and Bhavesh at 11:50 AM IST on 11 Dec (1)
+  // Business date 2026-12-10 -> sorted ascending: Asha at 10-12 11:00 IST (2), Neha at 10-12 13:30 IST (5)
   const dec10Csv = buildVisitExportCsv(allVisits, allCustomers, '2026-12-10');
   assert.deepEqual(dec10Csv.content.slice(1).split(/\r?\n/), [
     'name,mobile_number,entry_time_ist,business_date,visit_count',
+    'Asha Mehta,+91 98250 11101,10-12-2026 11:00,2026-12-10,2',
     'Neha Shah,+91 98250 11104,10-12-2026 13:30,2026-12-10,5',
-    'Bhavesh Joshi,+91 98250 11102,11-12-2026 11:50,2026-12-10,1',
   ]);
 
-  // Business date 2026-12-11 -> sorted ascending: Ramesh 12:10 (1), Asha 12:30 (2), Neha 20:35 (5)
+  // Business date 2026-12-11 -> sorted ascending: Bhavesh 11:50 (1), Ramesh 12:10 (1), Asha 12:30 (2), Neha 20:35 (5)
   const dec11Csv = buildVisitExportCsv(allVisits, allCustomers, '2026-12-11');
   assert.deepEqual(dec11Csv.content.slice(1).split(/\r?\n/), [
     'name,mobile_number,entry_time_ist,business_date,visit_count',
+    'Bhavesh Joshi,+91 98250 11102,11-12-2026 11:50,2026-12-11,1',
     'Ramesh Patel,+91 98250 11103,11-12-2026 12:10,2026-12-11,1',
     'Asha Mehta,+91 98250 11101,11-12-2026 12:30,2026-12-11,2',
     'Neha Shah,+91 98250 11104,11-12-2026 20:35,2026-12-11,5',
@@ -939,10 +948,10 @@ test('Per-visit logging, 5-column IST CSV export, noon cutoff, multi-visit count
     assert.equal(nehaLines.length, 5);
     assert.ok(nehaLines.every((l) => l.endsWith(',5')));
 
-    // Single date 2026-12-11 -> 3 rows
+    // Single date 2026-12-11 -> 4 rows
     const oneDateRes = await exportCustomersFile('2026-12-11');
-    assert.equal(oneDateRes.totalExported, 3);
-    assert.equal(oneDateRes.message, `Downloaded customers_2026-12-11_${expectedTodayIst}.csv (3 visits).`);
+    assert.equal(oneDateRes.totalExported, 4);
+    assert.equal(oneDateRes.message, `Downloaded customers_2026-12-11_${expectedTodayIst}.csv (4 visits).`);
 
     // Empty date -> header-only CSV with UTF-8 BOM and clear message
     const emptyRes = await exportCustomersFile('2026-12-25');
@@ -966,6 +975,573 @@ test('Per-visit logging, 5-column IST CSV export, noon cutoff, multi-visit count
     globalThis.setTimeout = origSetTimeout;
     closeCachedDBConnection();
   }
+});
+
+test('computeCustomerDashboardStats counts newTodayCount using midnight IST business date and formatBusinessDateDDMMYYYY formats YYYY-MM-DD', () => {
+  assert.equal(formatBusinessDateDDMMYYYY('2026-12-11'), '11-12-2026');
+  assert.equal(formatBusinessDateDDMMYYYY('2026-01-05'), '05-01-2026');
+
+  const base = {
+    mobileRaw: '9825000000',
+    normalizedMobile: '9825000000',
+    displayMobile: '+91 98250 00000',
+    status: 'active' as const,
+    registrationSource: 'billing_counter' as const,
+    whatsappConsent: 'yes' as const,
+    consentDate: null,
+    consentSource: 'billing_counter' as const,
+    whatsappChannelStatus: 'unknown' as const,
+    whatsappGroupStatus: 'unknown' as const,
+    updatedAt: '2026-12-11T18:29:00.000Z',
+  };
+  const records = [
+    {
+      ...base,
+      id: 'CUST-BD-1',
+      name: 'Dec 11 Morning',
+      registrationDate: '2026-12-11T06:20:00.000Z', // 11-12-2026 11:50 IST -> 2026-12-11
+      businessDate: '2026-12-11',
+      createdAt: '2026-12-11T06:20:00.000Z',
+    },
+    {
+      ...base,
+      id: 'CUST-BD-2',
+      name: 'Dec 11 Late Night',
+      registrationDate: '2026-12-11T18:29:00.000Z', // 11-12-2026 23:59 IST -> 2026-12-11
+      businessDate: '2026-12-11',
+      createdAt: '2026-12-11T18:29:00.000Z',
+    },
+    {
+      ...base,
+      id: 'CUST-BD-3',
+      name: 'Dec 12 Morning',
+      registrationDate: '2026-12-12T05:04:00.000Z', // 12-12-2026 10:34 IST -> 2026-12-12
+      businessDate: '2026-12-12',
+      createdAt: '2026-12-12T05:04:00.000Z',
+    },
+  ];
+
+  // 2026-12-11T18:29:00.000Z is 11-12-2026 23:59 IST -> active business day is 2026-12-11
+  assert.equal(
+    computeCustomerDashboardStats(records, new Date('2026-12-11T18:29:00.000Z')).newTodayCount,
+    2
+  );
+  // 2026-12-11T18:30:00.000Z is 12-12-2026 00:00 IST -> active business day rolls over to 2026-12-12
+  assert.equal(
+    computeCustomerDashboardStats(records, new Date('2026-12-11T18:30:00.000Z')).newTodayCount,
+    1
+  );
+  // 2026-12-12T05:04:00.000Z is 12-12-2026 10:34 IST -> still 2026-12-12
+  assert.equal(
+    computeCustomerDashboardStats(records, new Date('2026-12-12T05:04:00.000Z')).newTodayCount,
+    1
+  );
+});
+
+test('Delete one customer removes customer and all their visits in one transaction without touching other stores', async () => {
+  installFreshFakeIndexedDb();
+
+  const c1 = await registerCustomerVisit({
+    name: 'Rohan Shah',
+    mobile: '9825100001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-09T07:00:00.000Z', // businessDate 2026-12-09
+  });
+  await registerCustomerVisit({
+    name: 'Rohan Shah',
+    mobile: '9825100001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-10T07:00:00.000Z', // businessDate 2026-12-10
+  });
+  const c2 = await registerCustomerVisit({
+    name: 'Kavita Joshi',
+    mobile: '9825100002',
+    whatsappConsent: 'no',
+    registrationDate: '2026-12-10T08:00:00.000Z',
+  });
+
+  const db = await openDB();
+  // Seed unrelated stores to prove deletion never opens or modifies them
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(
+      [STORE_CUSTOMER_ACTIVITY, STORE_FOCUS_MASTERS, STORE_PURCHASE_RECORDS, STORE_AUDIT_SESSIONS, 'meta'],
+      'readwrite'
+    );
+    tx.objectStore(STORE_CUSTOMER_ACTIVITY).put({
+      id: 'ACT-KEEP-1',
+      customerId: c1.customer.id,
+      action: 'created',
+      timestamp: '2026-12-09T07:00:00.000Z',
+      summary: 'Seeded activity entry',
+    });
+    tx.objectStore(STORE_FOCUS_MASTERS).put({ id: 'FM-1', name: 'Master 1' });
+    tx.objectStore(STORE_PURCHASE_RECORDS).put({ id: 'PR-1', vendor: 'Vendor 1' });
+    tx.objectStore(STORE_AUDIT_SESSIONS).put({ id: 'AS-1', status: 'open' });
+    tx.objectStore('meta').put('keep-me', 'sentinel_key');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  const recordedReadwriteTxs: string[][] = [];
+  const origTransaction = db.transaction.bind(db);
+  (db as any).transaction = (storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: any) => {
+    if (mode === 'readwrite') {
+      const list = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames);
+      recordedReadwriteTxs.push(list);
+    }
+    return origTransaction(storeNames as any, mode, options);
+  };
+
+  try {
+    await deleteCustomerAuthorized(c1.customer.id, { authorized: true });
+  } finally {
+    (db as any).transaction = origTransaction;
+  }
+
+  assert.equal(recordedReadwriteTxs.length, 1);
+  assert.deepEqual(recordedReadwriteTxs[0].slice().sort(), [STORE_CUSTOMERS, STORE_VISITS]);
+
+  const remainingCustomers = await getAllCustomers();
+  assert.deepEqual(remainingCustomers.map((c) => c.id), [c2.customer.id]);
+  const remainingVisits = await getAllVisits();
+  assert.equal(remainingVisits.length, 1);
+  assert.equal(remainingVisits[0].customer_id, c2.customer.id);
+  assert.equal((await getVisitsByMobile('9825100001')).length, 0);
+
+  // Confirm unrelated stores are untouched
+  const activityRows = await getCustomerActivityHistory(c1.customer.id);
+  assert.ok(activityRows.some((a) => a.id === 'ACT-KEEP-1'));
+  const sentinel = await new Promise<any>((resolve) => {
+    const tx = db.transaction(
+      [STORE_FOCUS_MASTERS, STORE_PURCHASE_RECORDS, STORE_AUDIT_SESSIONS, 'meta'],
+      'readonly'
+    );
+    const results: Record<string, any> = {};
+    tx.objectStore(STORE_FOCUS_MASTERS).get('FM-1').onsuccess = (e: any) => (results.fm = e.target.result);
+    tx.objectStore(STORE_PURCHASE_RECORDS).get('PR-1').onsuccess = (e: any) => (results.pr = e.target.result);
+    tx.objectStore(STORE_AUDIT_SESSIONS).get('AS-1').onsuccess = (e: any) => (results.as = e.target.result);
+    tx.objectStore('meta').get('sentinel_key').onsuccess = (e: any) => (results.meta = e.target.result);
+    tx.oncomplete = () => resolve(results);
+  });
+  assert.equal(sentinel.fm?.id, 'FM-1');
+  assert.equal(sentinel.pr?.id, 'PR-1');
+  assert.equal(sentinel.as?.id, 'AS-1');
+  assert.equal(sentinel.meta, 'keep-me');
+
+  closeCachedDBConnection();
+});
+
+test('Delete selected removes chosen customers and all their visits in one single transaction', async () => {
+  installFreshFakeIndexedDb();
+
+  const c1 = await registerCustomerVisit({
+    name: 'Sel One',
+    mobile: '9825200001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-09T07:00:00.000Z',
+  });
+  await registerCustomerVisit({
+    name: 'Sel One',
+    mobile: '9825200001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-10T07:00:00.000Z',
+  });
+  const c2 = await registerCustomerVisit({
+    name: 'Sel Two',
+    mobile: '9825200002',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-10T08:00:00.000Z',
+  });
+  const c3 = await registerCustomerVisit({
+    name: 'Keep Three',
+    mobile: '9825200003',
+    whatsappConsent: 'no',
+    registrationDate: '2026-12-10T09:00:00.000Z',
+  });
+
+  const db = await openDB();
+  const recordedReadwriteTxs: string[][] = [];
+  const origTransaction = db.transaction.bind(db);
+  (db as any).transaction = (storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: any) => {
+    if (mode === 'readwrite') {
+      const list = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames);
+      recordedReadwriteTxs.push(list);
+    }
+    return origTransaction(storeNames as any, mode, options);
+  };
+
+  let res;
+  try {
+    res = await deleteCustomersAuthorized([c1.customer.id, c2.customer.id, c1.customer.id], {
+      authorized: true,
+    });
+  } finally {
+    (db as any).transaction = origTransaction;
+  }
+
+  assert.equal(recordedReadwriteTxs.length, 1);
+  assert.deepEqual(recordedReadwriteTxs[0].slice().sort(), [STORE_CUSTOMERS, STORE_VISITS]);
+  assert.equal(res.deletedCustomers, 2);
+  assert.equal(res.deletedVisits, 3);
+  assert.deepEqual((await getAllCustomers()).map((c) => c.id), [c3.customer.id]);
+  assert.deepEqual((await getAllVisits()).map((v) => v.customer_id), [c3.customer.id]);
+
+  closeCachedDBConnection();
+});
+
+test('Delete all with active business-date filter deletes only matching customers and all their visits', async () => {
+  installFreshFakeIndexedDb();
+
+  // Only visited on 2026-12-10 -> deleted
+  const dec10Only = await registerCustomerVisit({
+    name: 'Day Ten Only',
+    mobile: '9825300001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-10T07:00:00.000Z',
+  });
+  // Visited on both 2026-12-10 and 2026-12-11 -> matches 2026-12-10 filter, so customer and BOTH visits are removed
+  await registerCustomerVisit({
+    name: 'Both Days',
+    mobile: '9825300002',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-10T08:00:00.000Z',
+  });
+  await registerCustomerVisit({
+    name: 'Both Days',
+    mobile: '9825300002',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-11T08:00:00.000Z',
+  });
+  // Only visited on 2026-12-11 -> must remain intact
+  const dec11Only = await registerCustomerVisit({
+    name: 'Day Eleven Only',
+    mobile: '9825300003',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-11T09:00:00.000Z',
+  });
+
+  const customersById = new Map((await getAllCustomers()).map((c) => [c.id, c]));
+  const allVisits = await getAllVisits();
+  const filteredDec10 = allVisits.filter((v) => {
+    const c = customersById.get(v.customer_id) || null;
+    return matchesCustomerVisitFilter(v, c, c?.displayMobile || v.normalized_mobile, {
+      showAllDates: false,
+      selectedBusinessDate: '2026-12-10',
+    });
+  });
+  const targetIds = getUniqueCustomerIdsFromVisits(filteredDec10);
+  assert.equal(targetIds.length, 2);
+  assert.ok(targetIds.includes(dec10Only.customer.id));
+
+  assert.equal(
+    canConfirmCustomerDelete({ mode: 'all', targetCount: targetIds.length, typedText: 'DELETE' }),
+    true
+  );
+  const res = await deleteCustomersAuthorized(targetIds, { authorized: true });
+  assert.equal(res.deletedCustomers, 2);
+  assert.equal(res.deletedVisits, 3);
+
+  assert.deepEqual((await getAllCustomers()).map((c) => c.id), [dec11Only.customer.id]);
+  assert.equal((await getVisitsByBusinessDate('2026-12-10')).length, 0);
+  assert.deepEqual((await getAllVisits()).map((v) => v.customer_id), [dec11Only.customer.id]);
+
+  closeCachedDBConnection();
+});
+
+test('Cancelling delete or missing DELETE confirmation leaves customers and visits unchanged', async () => {
+  installFreshFakeIndexedDb();
+
+  const c1 = await registerCustomerVisit({
+    name: 'Safe Customer',
+    mobile: '9825400001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-11T07:00:00.000Z',
+  });
+
+  // Delete all requires exact uppercase DELETE
+  assert.equal(canConfirmCustomerDelete({ mode: 'all', targetCount: 1, typedText: '' }), false);
+  assert.equal(canConfirmCustomerDelete({ mode: 'all', targetCount: 1, typedText: 'delete' }), false);
+  assert.equal(canConfirmCustomerDelete({ mode: 'all', targetCount: 1, typedText: 'DELET' }), false);
+  assert.equal(canConfirmCustomerDelete({ mode: 'all', targetCount: 0, typedText: 'DELETE' }), false);
+  assert.equal(canConfirmCustomerDelete({ mode: 'single', targetCount: 1, typedText: '' }), true);
+  assert.equal(canConfirmCustomerDelete({ mode: 'selected', targetCount: 2, typedText: '' }), true);
+
+  // Unauthorized / cancelled call rejects without mutating IndexedDB
+  await assert.rejects(
+    () => deleteCustomersAuthorized([c1.customer.id], { authorized: false }),
+    /Explicit authorization/
+  );
+  assert.equal((await getAllCustomers()).length, 1);
+  assert.equal((await getAllVisits()).length, 1);
+
+  closeCachedDBConnection();
+});
+
+test('backfillBusinessDatesToMidnightISTDB moves noon-rule visits and customers to midnight IST dates without deleting or altering other fields and runs once', async () => {
+  installFreshFakeIndexedDb();
+  const db = await openDB();
+
+  const seededCustomers = [
+    {
+      id: 'CUST-MN-1',
+      name: 'Meera Desai',
+      mobileRaw: '9826000001',
+      normalizedMobile: '9826000001',
+      displayMobile: '+91 98260 00001',
+      status: 'active',
+      registrationDate: '2026-12-12T05:04:00.000Z', // 12-12-2026 10:34 IST (old noon rule: 2026-12-11 -> 2026-12-12)
+      businessDate: '2026-12-11',
+      registrationSource: 'billing_counter',
+      whatsappConsent: 'yes',
+      consentDate: '2026-12-12T05:04:00.000Z',
+      consentSource: 'billing_counter',
+      whatsappChannelStatus: 'following',
+      whatsappGroupStatus: 'unknown',
+      notes: 'Preserve me',
+      createdAt: '2026-12-12T05:04:00.000Z',
+      updatedAt: '2026-12-12T05:10:00.000Z',
+    },
+    {
+      id: 'CUST-MN-2',
+      name: 'Harish Patel',
+      mobileRaw: '9826000002',
+      normalizedMobile: '9826000002',
+      displayMobile: '+91 98260 00002',
+      status: 'active',
+      registrationDate: '2026-12-11T06:20:00.000Z', // 11-12-2026 11:50 IST (old noon rule: 2026-12-10 -> 2026-12-11)
+      businessDate: '2026-12-10',
+      registrationSource: 'billing_counter',
+      whatsappConsent: 'no',
+      consentDate: null,
+      consentSource: 'billing_counter',
+      whatsappChannelStatus: 'unknown',
+      whatsappGroupStatus: 'unknown',
+      createdAt: '2026-12-11T06:20:00.000Z',
+      updatedAt: '2026-12-11T06:20:00.000Z',
+    },
+    {
+      id: 'CUST-MN-3',
+      name: 'Already Correct',
+      mobileRaw: '9826000003',
+      normalizedMobile: '9826000003',
+      displayMobile: '+91 98260 00003',
+      status: 'active',
+      registrationDate: '2026-12-11T06:40:00.000Z', // 11-12-2026 12:10 IST -> stays 2026-12-11
+      businessDate: '2026-12-11',
+      registrationSource: 'billing_counter',
+      whatsappConsent: 'yes',
+      consentDate: null,
+      consentSource: 'billing_counter',
+      whatsappChannelStatus: 'unknown',
+      whatsappGroupStatus: 'unknown',
+      createdAt: '2026-12-11T06:40:00.000Z',
+      updatedAt: '2026-12-11T06:40:00.000Z',
+    },
+    {
+      id: 'CUST-MN-NO-FIELD',
+      name: 'No BusinessDate Field',
+      mobileRaw: '9826000004',
+      normalizedMobile: '9826000004',
+      displayMobile: '+91 98260 00004',
+      status: 'active',
+      registrationDate: '2026-12-12T05:04:00.000Z',
+      registrationSource: 'import',
+      whatsappConsent: 'unknown',
+      consentDate: null,
+      consentSource: 'import',
+      whatsappChannelStatus: 'unknown',
+      whatsappGroupStatus: 'unknown',
+      createdAt: '2026-12-12T05:04:00.000Z',
+      updatedAt: '2026-12-12T05:04:00.000Z',
+    },
+  ];
+
+  const seededVisits = [
+    {
+      visit_id: 'VISIT-MN-1',
+      customer_id: 'CUST-MN-1',
+      normalized_mobile: '9826000001',
+      name: 'Meera Desai',
+      registrationDate: '2026-12-12T05:04:00.000Z', // 12-12-2026 10:34 IST -> 2026-12-12
+      businessDate: '2026-12-11',
+      createdAt: '2026-12-12T05:04:01.000Z',
+    },
+    {
+      visit_id: 'VISIT-MN-2A',
+      customer_id: 'CUST-MN-2',
+      normalized_mobile: '9826000002',
+      name: 'Harish Patel',
+      registrationDate: '2026-12-11T06:20:00.000Z', // 11-12-2026 11:50 IST -> 2026-12-11
+      businessDate: '2026-12-10',
+      createdAt: '2026-12-11T06:20:01.000Z',
+    },
+    {
+      visit_id: 'VISIT-MN-2B',
+      customer_id: 'CUST-MN-2',
+      normalized_mobile: '9826000002',
+      name: 'Harish P',
+      registrationDate: '2026-12-11T08:30:00.000Z', // 11-12-2026 14:00 IST -> stays 2026-12-11 (must NOT be deleted)
+      businessDate: '2026-12-11',
+      createdAt: '2026-12-11T08:30:01.000Z',
+    },
+    {
+      visit_id: 'VISIT-MN-3',
+      customer_id: 'CUST-MN-3',
+      normalized_mobile: '9826000003',
+      name: 'Already Correct',
+      registrationDate: '2026-12-11T18:30:00.000Z', // 12-12-2026 00:00 IST (old noon rule: 2026-12-11 -> 2026-12-12)
+      businessDate: '2026-12-11',
+      createdAt: '2026-12-11T18:30:01.000Z',
+    },
+    {
+      visit_id: 'VISIT-MN-4',
+      customer_id: 'CUST-MN-3',
+      normalized_mobile: '9826000003',
+      name: 'Already Correct',
+      registrationDate: '2026-12-10T05:30:00.000Z', // 10-12-2026 11:00 IST (old noon rule: 2026-12-09 -> 2026-12-10)
+      businessDate: '2026-12-09',
+      createdAt: '2026-12-10T05:30:01.000Z',
+    },
+  ];
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_CUSTOMERS, STORE_VISITS, 'meta'], 'readwrite');
+    // Simulate an existing v19 install that already finished the earlier v2 correction & v19 migration
+    tx.objectStore('meta').put(true, 'customer_business_date_v2_corrected');
+    tx.objectStore('meta').put(true, VISITS_V19_MIGRATED_META_KEY);
+    for (const c of seededCustomers) tx.objectStore(STORE_CUSTOMERS).put(c);
+    for (const v of seededVisits) tx.objectStore(STORE_VISITS).put(v);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  const firstRun = await backfillBusinessDatesToMidnightISTDB();
+  assert.equal(firstRun.alreadyCompleted, false);
+  assert.equal(firstRun.visitsUpdated, 4);
+  assert.equal(firstRun.customersUpdated, 2);
+  assert.equal(firstRun.totalUpdated, 6);
+
+  // Meta key committed atomically
+  const metaVal = await new Promise<any>((resolve) => {
+    const tx = db.transaction('meta', 'readonly');
+    const req = tx.objectStore('meta').get(BUSINESS_DATE_MIDNIGHT_V1_META_KEY);
+    req.onsuccess = () => resolve(req.result);
+  });
+  assert.equal(metaVal, true);
+
+  // All 5 visits kept verbatim except businessDate
+  const visitsMap = new Map((await getAllVisits()).map((v) => [v.visit_id, v]));
+  assert.equal(visitsMap.size, 5);
+  assert.deepEqual(visitsMap.get('VISIT-MN-1'), { ...seededVisits[0], businessDate: '2026-12-12' });
+  assert.deepEqual(visitsMap.get('VISIT-MN-2A'), { ...seededVisits[1], businessDate: '2026-12-11' });
+  assert.deepEqual(visitsMap.get('VISIT-MN-2B'), { ...seededVisits[2], businessDate: '2026-12-11' });
+  assert.deepEqual(visitsMap.get('VISIT-MN-3'), { ...seededVisits[3], businessDate: '2026-12-12' });
+  assert.deepEqual(visitsMap.get('VISIT-MN-4'), { ...seededVisits[4], businessDate: '2026-12-10' });
+
+  // All 4 customers kept verbatim except businessDate (row lacking businessDate stays untouched)
+  const customersMap = new Map((await getAllCustomers()).map((c) => [c.id, c]));
+  assert.equal(customersMap.size, 4);
+  assert.deepEqual(customersMap.get('CUST-MN-1'), { ...seededCustomers[0], businessDate: '2026-12-12' });
+  assert.deepEqual(customersMap.get('CUST-MN-2'), { ...seededCustomers[1], businessDate: '2026-12-11' });
+  assert.deepEqual(customersMap.get('CUST-MN-3'), { ...seededCustomers[2], businessDate: '2026-12-11' });
+  assert.deepEqual(customersMap.get('CUST-MN-NO-FIELD'), seededCustomers[3]);
+
+  // Second run is a complete no-op even if a row has a custom businessDate afterwards
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_VISITS, 'readwrite');
+    tx.objectStore(STORE_VISITS).put({ ...seededVisits[0], businessDate: '2026-12-25' });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  const secondRun = await backfillBusinessDatesToMidnightISTDB();
+  assert.equal(secondRun.alreadyCompleted, true);
+  assert.equal(secondRun.visitsUpdated, 0);
+  assert.equal(secondRun.customersUpdated, 0);
+  assert.equal(secondRun.totalUpdated, 0);
+  const afterSecond = (await getAllVisits()).find((v) => v.visit_id === 'VISIT-MN-1')!;
+  assert.equal(afterSecond.businessDate, '2026-12-25');
+
+  closeCachedDBConnection();
+});
+
+test('Same-day deduplication works smoothly across the transition from the old noon rule to midnight IST', async () => {
+  installFreshFakeIndexedDb();
+
+  // Customer visited on 11-12-2026 14:00 IST (under the old noon rule, returning on 12-12-2026 morning was blocked).
+  const day1 = await registerCustomerVisit({
+    name: 'Priya Nair',
+    mobile: '9826100001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-11T08:30:00.000Z', // 11-12-2026 14:00 IST -> 2026-12-11
+  });
+  assert.equal(day1.visit.businessDate, '2026-12-11');
+
+  // Returning on 12-12-2026 10:34 IST is now a new business day (2026-12-12) and succeeds
+  const day2Morning = await registerCustomerVisit({
+    name: 'Priya Nair',
+    mobile: '9826100001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-12T05:04:00.000Z', // 12-12-2026 10:34 IST -> 2026-12-12
+  });
+  assert.equal(day2Morning.status, 'added_visit');
+  assert.equal(day2Morning.visit.businessDate, '2026-12-12');
+
+  // Returning again on 12-12-2026 15:00 IST is deduplicated as "already registered today"
+  const day2Afternoon = await registerCustomerVisit({
+    name: 'Priya Nair',
+    mobile: '9826100001',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-12T09:30:00.000Z', // 12-12-2026 15:00 IST -> 2026-12-12
+  });
+  assert.equal(day2Afternoon.status, 'already_registered_today');
+  assert.equal((await getVisitsByMobile('9826100001')).length, 2);
+
+  // Even before backfill completes, a stale morning visit tagged with yesterday's businessDate is still deduplicated today
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_CUSTOMERS, STORE_VISITS], 'readwrite');
+    tx.objectStore(STORE_CUSTOMERS).put({
+      id: 'CUST-STALE-1',
+      name: 'Nitin Verma',
+      mobileRaw: '9826100002',
+      normalizedMobile: '9826100002',
+      displayMobile: '+91 98261 00002',
+      status: 'active',
+      registrationDate: '2026-12-12T04:30:00.000Z', // 12-12-2026 10:00 IST
+      businessDate: '2026-12-11', // stale legacy noon-rule value
+      registrationSource: 'billing_counter',
+      whatsappConsent: 'yes',
+      consentDate: null,
+      consentSource: 'billing_counter',
+      whatsappChannelStatus: 'unknown',
+      whatsappGroupStatus: 'unknown',
+      createdAt: '2026-12-12T04:30:00.000Z',
+      updatedAt: '2026-12-12T04:30:00.000Z',
+    });
+    tx.objectStore(STORE_VISITS).put({
+      visit_id: 'VISIT-STALE-1',
+      customer_id: 'CUST-STALE-1',
+      normalized_mobile: '9826100002',
+      name: 'Nitin Verma',
+      registrationDate: '2026-12-12T04:30:00.000Z', // 12-12-2026 10:00 IST
+      businessDate: '2026-12-11', // stale legacy noon-rule value
+      createdAt: '2026-12-12T04:30:00.000Z',
+    });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  const staleRepeat = await registerCustomerVisit({
+    name: 'Nitin Verma',
+    mobile: '9826100002',
+    whatsappConsent: 'yes',
+    registrationDate: '2026-12-12T05:04:00.000Z', // 12-12-2026 10:34 IST
+  });
+  assert.equal(staleRepeat.status, 'already_registered_today');
+  assert.equal((await getVisitsByMobile('9826100002')).length, 1);
+
+  closeCachedDBConnection();
 });
 
 

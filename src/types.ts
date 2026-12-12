@@ -1056,7 +1056,7 @@ export interface CustomerRecord {
   displayMobile: string;    // Formatted '+91 XXXXX XXXXX'
   status: CustomerStatus;
   registrationDate: string; // ISO datetime string (immutable once registered)
-  businessDate: string;     // Business date YYYY-MM-DD based on IST 12:00 PM cutoff
+  businessDate: string;     // Business date YYYY-MM-DD in IST (Asia/Kolkata, midnight to midnight)
   registrationSource: string;
   whatsappConsent: WhatsAppConsentStatus;
   consentDate: string | null;

@@ -14,6 +14,7 @@ import {
   WhatsAppConsentStatus,
   WhatsAppGroupStatus,
 } from '../types';
+import { getBusinessDateIST } from './businessDay';
 import {
   emitCustomersChanged,
   getAllCustomers,
@@ -52,11 +53,7 @@ export interface VisitCsvBuildResult {
 }
 
 function formatExportDateYmdIST(date: Date = new Date()): string {
-  const ist = new Date(date.getTime() + IST_OFFSET_MS);
-  const yyyy = ist.getUTCFullYear();
-  const mm = String(ist.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(ist.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return getBusinessDateIST(date);
 }
 
 export function formatEntryTimeIST(timestampOrDate: string | Date): string {

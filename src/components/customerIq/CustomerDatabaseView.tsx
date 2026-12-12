@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Users,
@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   ShieldCheck,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import {
   AnalyticsViewType,
@@ -26,7 +27,13 @@ import {
   WhatsAppConsentStatus,
 } from '../../types';
 import { getBusinessDateIST } from '../../utils/businessDay';
-import { normalizeMobileSearchQuery } from '../../utils/customerStorage';
+import {
+  canConfirmCustomerDelete,
+  deleteCustomersAuthorized,
+  formatBusinessDateDDMMYYYY,
+  getUniqueCustomerIdsFromVisits,
+  matchesCustomerVisitFilter,
+} from '../../utils/customerStorage';
 import {
   executeCustomerImport,
   exportCustomersFile,
@@ -57,6 +64,14 @@ interface VisitDisplayRow {
   totalVisits: number;
 }
 
+interface DeleteDialogState {
+  mode: 'single' | 'selected' | 'all';
+  customerIds: string[];
+  totalVisits: number;
+  singleLabel?: string;
+  scopeLabel?: string;
+}
+
 export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
   customers,
   visits,
@@ -67,6 +82,8 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
   showToast,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectAllDesktopRef = useRef<HTMLInputElement | null>(null);
+  const selectAllMobileRef = useRef<HTMLInputElement | null>(null);
   const todayBusinessDate = useMemo(() => getBusinessDateIST(new Date()), []);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -81,6 +98,17 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
 
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerRecord | null>(null);
   const [openInEditMode, setOpenInEditMode] = useState(false);
+
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(() => new Set());
+  const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState | null>(null);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isBackingUpBeforeDelete, setIsBackingUpBeforeDelete] = useState(false);
+  const [deleteBackupStatus, setDeleteBackupStatus] = useState<{
+    text: string;
+    isError: boolean;
+  } | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<{ text: string; isEmpty: boolean } | null>(null);
@@ -194,8 +222,14 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
   const isSearching = Boolean(searchQuery.trim());
 
   const filteredVisits = useMemo<VisitDisplayRow[]>(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const mobileDigits = q ? normalizeMobileSearchQuery(q) : '';
+    const filterOptions = {
+      searchQuery,
+      showAllDates,
+      selectedBusinessDate,
+      consentFilter,
+      statusFilter,
+      communityFilter,
+    };
 
     const rows: VisitDisplayRow[] = [];
     for (const v of visits) {
@@ -208,41 +242,7 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
         customer?.mobileRaw ||
         formatFallbackDisplayMobile(v.normalized_mobile);
 
-      if (q) {
-        // Searching ignores the single business date filter so all visits for matching customers appear
-        const matchesVisitName = (v.name || '').toLowerCase().includes(q);
-        const matchesProfileName = (customer?.name || '').toLowerCase().includes(q);
-        const matchesId = (v.customer_id || '').toLowerCase().includes(q);
-        const matchesMob =
-          (Boolean(mobileDigits) && (v.normalized_mobile || '').includes(mobileDigits)) ||
-          displayMobile.toLowerCase().includes(q);
-        if (!matchesVisitName && !matchesProfileName && !matchesId && !matchesMob) {
-          continue;
-        }
-      } else if (!showAllDates && selectedBusinessDate) {
-        if ((v.businessDate || '').trim() !== selectedBusinessDate.trim()) {
-          continue;
-        }
-      }
-
-      if (consentFilter !== 'all' && customer?.whatsappConsent !== consentFilter) continue;
-      if (statusFilter !== 'all' && customer?.status !== statusFilter) continue;
-
-      if (
-        communityFilter === 'channel_following' &&
-        customer?.whatsappChannelStatus !== 'following'
-      ) {
-        continue;
-      }
-      if (communityFilter === 'group_joined' && customer?.whatsappGroupStatus !== 'joined') {
-        continue;
-      }
-      if (
-        communityFilter === 'unknown_only' &&
-        (!customer ||
-          customer.whatsappChannelStatus !== 'unknown' ||
-          customer.whatsappGroupStatus !== 'unknown')
-      ) {
+      if (!matchesCustomerVisitFilter(v, customer, displayMobile, filterOptions)) {
         continue;
       }
 
@@ -277,6 +277,224 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
     communityFilter,
     sortBy,
   ]);
+
+  const visibleCustomerIds = useMemo(
+    () => getUniqueCustomerIdsFromVisits(filteredVisits.map((row) => row.visit)),
+    [filteredVisits]
+  );
+
+  const visibleCustomerIdSet = useMemo(() => new Set(visibleCustomerIds), [visibleCustomerIds]);
+
+  useEffect(() => {
+    setSelectedCustomerIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleCustomerIdSet.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [visibleCustomerIdSet]);
+
+  const selectedVisibleIds = useMemo(
+    () => visibleCustomerIds.filter((id) => selectedCustomerIds.has(id)),
+    [visibleCustomerIds, selectedCustomerIds]
+  );
+
+  const allVisibleSelected =
+    visibleCustomerIds.length > 0 && selectedVisibleIds.length === visibleCustomerIds.length;
+  const someVisibleSelected =
+    selectedVisibleIds.length > 0 && selectedVisibleIds.length < visibleCustomerIds.length;
+
+  useEffect(() => {
+    if (selectAllDesktopRef.current) {
+      selectAllDesktopRef.current.indeterminate = someVisibleSelected;
+    }
+    if (selectAllMobileRef.current) {
+      selectAllMobileRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const countVisitsForCustomerIds = (ids: string[]): number => {
+    const idSet = new Set(ids);
+    const mobileSet = new Set<string>();
+    for (const id of ids) {
+      const c = customerById.get(id);
+      if (c?.normalizedMobile) mobileSet.add(c.normalizedMobile);
+    }
+    let count = 0;
+    for (const v of visits) {
+      if (
+        (v.customer_id && idSet.has(v.customer_id)) ||
+        (v.normalized_mobile && mobileSet.has(v.normalized_mobile))
+      ) {
+        count++;
+      }
+    }
+    return count;
+  };
+
+  const toggleCustomerSelection = (customerId: string) => {
+    if (!customerId) return;
+    setSelectedCustomerIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(customerId)) next.delete(customerId);
+      else next.add(customerId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedCustomerIds(new Set());
+    } else {
+      setSelectedCustomerIds(new Set(visibleCustomerIds));
+    }
+  };
+
+  const buildActiveScopeLabel = (): string => {
+    const hasNarrowingFilters =
+      isSearching ||
+      consentFilter !== 'all' ||
+      statusFilter !== 'all' ||
+      communityFilter !== 'all';
+    if (showAllDates && !hasNarrowingFilters) {
+      return 'across all dates in Connect IQ';
+    }
+    if (!isSearching && !showAllDates && !hasNarrowingFilters) {
+      return `for business day ${formatBusinessDateDDMMYYYY(selectedBusinessDate)} (IST)`;
+    }
+    if (isSearching) {
+      return 'matching your current search and filters';
+    }
+    if (showAllDates) {
+      return 'matching your active filters across all dates';
+    }
+    return `matching your active filters for business day ${formatBusinessDateDDMMYYYY(
+      selectedBusinessDate
+    )} (IST)`;
+  };
+
+  const openDeleteDialog = (next: DeleteDialogState) => {
+    setDeleteConfirmInput('');
+    setDeleteError(null);
+    setDeleteBackupStatus(null);
+    setDeleteDialog(next);
+  };
+
+  const closeDeleteDialog = () => {
+    if (isDeleting) return;
+    setDeleteDialog(null);
+    setDeleteConfirmInput('');
+    setDeleteError(null);
+    setDeleteBackupStatus(null);
+  };
+
+  const openSingleDeleteDialog = (
+    visit: CustomerVisitRecord,
+    customer: CustomerRecord | null,
+    displayMobile: string
+  ) => {
+    const targetId = (customer?.id || visit.customer_id || '').trim();
+    if (!targetId) return;
+    openDeleteDialog({
+      mode: 'single',
+      customerIds: [targetId],
+      totalVisits: countVisitsForCustomerIds([targetId]),
+      singleLabel: `${customer?.name || visit.name} (${displayMobile})`,
+    });
+  };
+
+  const openSelectedDeleteDialog = () => {
+    if (selectedVisibleIds.length === 0) return;
+    openDeleteDialog({
+      mode: 'selected',
+      customerIds: [...selectedVisibleIds],
+      totalVisits: countVisitsForCustomerIds(selectedVisibleIds),
+    });
+  };
+
+  const openDeleteAllDialog = () => {
+    if (visibleCustomerIds.length === 0) return;
+    openDeleteDialog({
+      mode: 'all',
+      customerIds: [...visibleCustomerIds],
+      totalVisits: countVisitsForCustomerIds(visibleCustomerIds),
+      scopeLabel: buildActiveScopeLabel(),
+    });
+  };
+
+  const backupExportScope = isSearching || showAllDates ? 'all' : selectedBusinessDate.trim();
+
+  const handleBackupBeforeDelete = async () => {
+    if (!backupExportScope) return;
+    setIsBackingUpBeforeDelete(true);
+    setDeleteBackupStatus(null);
+    try {
+      const res = await exportCustomersFile(backupExportScope);
+      setDeleteBackupStatus({ text: res.message, isError: false });
+      showToast?.(res.message, res.totalExported === 0 ? 'info' : 'success');
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to download backup export.';
+      setDeleteBackupStatus({ text: msg, isError: true });
+      showToast?.(msg, 'error');
+    } finally {
+      setIsBackingUpBeforeDelete(false);
+    }
+  };
+
+  const isDeleteConfirmEnabled = Boolean(
+    deleteDialog &&
+      !isDeleting &&
+      canConfirmCustomerDelete({
+        mode: deleteDialog.mode,
+        targetCount: deleteDialog.customerIds.length,
+        typedText: deleteConfirmInput,
+      })
+  );
+
+  const handleConfirmDelete = async () => {
+    if (!deleteDialog || !isDeleteConfirmEnabled) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      const result = await deleteCustomersAuthorized(deleteDialog.customerIds, {
+        authorized: true,
+      });
+      const removedSet = new Set(deleteDialog.customerIds);
+      setSelectedCustomerIds((prev) => {
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (!removedSet.has(id)) next.add(id);
+        }
+        return next;
+      });
+      if (selectedCustomer && removedSet.has(selectedCustomer.id)) {
+        setSelectedCustomer(null);
+      }
+      setDeleteDialog(null);
+      setDeleteConfirmInput('');
+      setDeleteBackupStatus(null);
+      await onReloadCustomers();
+      const customerWord = result.deletedCustomers === 1 ? 'customer' : 'customers';
+      const visitWord = result.deletedVisits === 1 ? 'visit' : 'visits';
+      showToast?.(
+        `Deleted ${result.deletedCustomers} ${customerWord} and ${result.deletedVisits} ${visitWord}.`,
+        'success'
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to delete customer records.';
+      setDeleteError(msg);
+      showToast?.(msg, 'error');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   const hasActiveFilters =
     isSearching ||
@@ -649,7 +867,9 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
           <p className="text-lg font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
             {stats.newTodayCount.toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Local date</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            Business day: {formatBusinessDateDDMMYYYY(todayBusinessDate)}
+          </p>
         </div>
         <div className={`p-2.5 sm:p-3 rounded-xl border ${isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'}`}>
           <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">New This Month</p>
@@ -835,6 +1055,9 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
             </button>
           )}
         </div>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          Business day runs 12:00 AM to 11:59 PM (IST)
+        </p>
       </div>
 
       {/* Empty State */}
@@ -890,6 +1113,59 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
         </div>
       ) : (
         <>
+          {/* Selection & Bulk Delete Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+              {selectedVisibleIds.length > 0 ? (
+                <>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {selectedVisibleIds.length}{' '}
+                    {selectedVisibleIds.length === 1 ? 'customer' : 'customers'} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCustomerIds(new Set())}
+                    className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </>
+              ) : (
+                <span>
+                  {visibleCustomerIds.length.toLocaleString('en-IN')}{' '}
+                  {visibleCustomerIds.length === 1 ? 'customer' : 'customers'} shown
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedVisibleIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openSelectedDeleteDialog}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Delete selected ({selectedVisibleIds.length})</span>
+                </button>
+              )}
+              {visibleCustomerIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openDeleteAllDialog}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    isDarkMode
+                      ? 'border-rose-800 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
+                      : 'border-rose-300 bg-white text-rose-700 hover:bg-rose-50'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Delete all</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Desktop Table */}
           <div
             className={`hidden md:block rounded-xl border overflow-hidden ${
@@ -904,7 +1180,18 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
                       isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'
                     }`}
                   >
-                    <th className="py-2.5 px-3.5">Customer</th>
+                    <th className="w-10 py-2.5 pl-3.5 pr-1">
+                      <input
+                        ref={selectAllDesktopRef}
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Select all on this page"
+                        title="Select all on this page"
+                        className="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer align-middle"
+                      />
+                    </th>
+                    <th className="py-2.5 px-3">Customer</th>
                     <th className="py-2.5 px-3">Mobile</th>
                     <th className="py-2.5 px-3">Time (IST)</th>
                     <th className="py-2.5 px-3">Visits</th>
@@ -914,97 +1201,123 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredVisits.map(({ visit, customer, displayMobile, totalVisits }) => (
-                    <tr
-                      key={visit.visit_id}
-                      onClick={() => {
-                        if (!customer) return;
-                        setOpenInEditMode(false);
-                        setSelectedCustomer(customer);
-                      }}
-                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
-                        customer ? 'cursor-pointer' : ''
-                      }`}
-                    >
-                      <td className="py-2.5 px-3.5">
-                        <p className="font-semibold text-slate-900 dark:text-white text-sm">
-                          {visit.name}
-                        </p>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          {visit.customer_id}
-                        </p>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                        {displayMobile}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                        <div>{formatEntryTimeIST(visit.registrationDate || visit.createdAt)}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {visit.businessDate}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                        {totalVisits}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span
-                          className={`font-semibold ${
-                            customer?.whatsappConsent === 'yes'
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : customer?.whatsappConsent === 'no'
-                              ? 'text-slate-500 dark:text-slate-400'
-                              : 'text-amber-600 dark:text-amber-400'
-                          }`}
-                        >
-                          {customer?.whatsappConsent === 'yes'
-                            ? 'Yes'
-                            : customer?.whatsappConsent === 'no'
-                            ? 'No'
-                            : 'Unknown'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span
-                          className={`font-semibold ${
-                            customer?.status === 'active'
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {customer?.status === 'inactive' ? 'Inactive' : 'Active'}
-                        </span>
-                      </td>
-                      <td
-                        className="py-2.5 px-3.5 text-right whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
+                  {filteredVisits.map(({ visit, customer, displayMobile, totalVisits }) => {
+                    const rowCustomerId = (customer?.id || visit.customer_id || '').trim();
+                    const isSelected = Boolean(rowCustomerId && selectedCustomerIds.has(rowCustomerId));
+                    return (
+                      <tr
+                        key={visit.visit_id}
+                        onClick={() => {
+                          if (!customer) return;
+                          setOpenInEditMode(false);
+                          setSelectedCustomer(customer);
+                        }}
+                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
+                          customer ? 'cursor-pointer' : ''
+                        } ${isSelected ? 'bg-violet-50/70 dark:bg-violet-950/30' : ''}`}
                       >
-                        {customer && (
-                          <>
+                        <td
+                          className="w-10 py-2.5 pl-3.5 pr-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={!rowCustomerId}
+                            onChange={() => toggleCustomerSelection(rowCustomerId)}
+                            aria-label={`Select ${visit.name}`}
+                            className="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer align-middle"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <p className="font-semibold text-slate-900 dark:text-white text-sm">
+                            {visit.name}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            {visit.customer_id}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                          {displayMobile}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                          <div>{formatEntryTimeIST(visit.registrationDate || visit.createdAt)}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Business day: {formatBusinessDateDDMMYYYY(visit.businessDate)}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                          {totalVisits}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`font-semibold ${
+                              customer?.whatsappConsent === 'yes'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : customer?.whatsappConsent === 'no'
+                                ? 'text-slate-500 dark:text-slate-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {customer?.whatsappConsent === 'yes'
+                              ? 'Yes'
+                              : customer?.whatsappConsent === 'no'
+                              ? 'No'
+                              : 'Unknown'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`font-semibold ${
+                              customer?.status === 'active'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {customer?.status === 'inactive' ? 'Inactive' : 'Active'}
+                          </span>
+                        </td>
+                        <td
+                          className="py-2.5 px-3.5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {customer && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenInEditMode(false);
+                                  setSelectedCustomer(customer);
+                                }}
+                                className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer mr-3"
+                              >
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenInEditMode(true);
+                                  setSelectedCustomer(customer);
+                                }}
+                                className="text-slate-700 dark:text-slate-300 font-semibold hover:underline cursor-pointer mr-3"
+                              >
+                                Edit
+                              </button>
+                            </>
+                          )}
+                          {rowCustomerId && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setOpenInEditMode(false);
-                                setSelectedCustomer(customer);
-                              }}
-                              className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer mr-3"
+                              onClick={() => openSingleDeleteDialog(visit, customer, displayMobile)}
+                              className="text-rose-600 dark:text-rose-400 font-semibold hover:underline cursor-pointer"
                             >
-                              View
+                              Delete
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenInEditMode(true);
-                                setSelectedCustomer(customer);
-                              }}
-                              className="text-slate-700 dark:text-slate-300 font-semibold hover:underline cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1012,64 +1325,116 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
 
           {/* Mobile Responsive Card List (320px-430px safe, zero overflow) */}
           <div className="md:hidden space-y-2">
-            {filteredVisits.map(({ visit, customer, displayMobile, totalVisits }) => (
-              <div
-                key={visit.visit_id}
-                onClick={() => {
-                  if (!customer) return;
-                  setOpenInEditMode(false);
-                  setSelectedCustomer(customer);
-                }}
-                className={`p-3.5 rounded-xl border space-y-2 ${
-                  customer ? 'cursor-pointer' : ''
-                } ${
-                  isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                      {visit.name}
-                    </h3>
-                    <p className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 flex items-center gap-1 mt-0.5">
-                      <Phone className="w-3 h-3 shrink-0 text-slate-400" />
-                      <span>{displayMobile}</span>
-                    </p>
-                  </div>
-                  <span className="text-xs font-mono tabular-nums font-semibold text-violet-700 dark:text-violet-300 shrink-0">
-                    {totalVisits} {totalVisits === 1 ? 'visit' : 'visits'}
-                  </span>
-                </div>
+            <label
+              className={`px-3 py-2 rounded-lg border flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer ${
+                isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <input
+                ref={selectAllMobileRef}
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleSelectAllVisible}
+                className="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer"
+              />
+              <span>Select all on this page</span>
+            </label>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="font-mono tabular-nums flex items-center gap-1">
-                    <Calendar className="w-3 h-3 shrink-0" />
-                    {formatEntryTimeIST(visit.registrationDate || visit.createdAt)} IST
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{visit.businessDate}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Consent:{' '}
-                    <strong
-                      className={
-                        customer?.whatsappConsent === 'yes'
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : customer?.whatsappConsent === 'no'
-                          ? 'text-slate-600 dark:text-slate-300'
-                          : 'text-amber-600 dark:text-amber-400'
-                      }
-                    >
-                      {customer?.whatsappConsent === 'yes'
-                        ? 'Yes'
-                        : customer?.whatsappConsent === 'no'
-                        ? 'No'
-                        : 'Unknown'}
-                    </strong>
-                  </span>
+            {filteredVisits.map(({ visit, customer, displayMobile, totalVisits }) => {
+              const rowCustomerId = (customer?.id || visit.customer_id || '').trim();
+              const isSelected = Boolean(rowCustomerId && selectedCustomerIds.has(rowCustomerId));
+              return (
+                <div
+                  key={visit.visit_id}
+                  onClick={() => {
+                    if (!customer) return;
+                    setOpenInEditMode(false);
+                    setSelectedCustomer(customer);
+                  }}
+                  className={`p-3.5 rounded-xl border space-y-2 ${
+                    customer ? 'cursor-pointer' : ''
+                  } ${
+                    isSelected
+                      ? isDarkMode
+                        ? 'bg-violet-950/30 border-violet-700'
+                        : 'bg-violet-50/60 border-violet-300'
+                      : isDarkMode
+                      ? 'bg-slate-900 border-slate-800'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={!rowCustomerId}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleCustomerSelection(rowCustomerId)}
+                        aria-label={`Select ${visit.name}`}
+                        className="w-4 h-4 mt-0.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {visit.name}
+                        </h3>
+                        <p className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 flex items-center gap-1 mt-0.5">
+                          <Phone className="w-3 h-3 shrink-0 text-slate-400" />
+                          <span>{displayMobile}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-semibold text-violet-700 dark:text-violet-300 shrink-0">
+                      {totalVisits} {totalVisits === 1 ? 'visit' : 'visits'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-mono tabular-nums flex items-center gap-1">
+                        <Calendar className="w-3 h-3 shrink-0" />
+                        {formatEntryTimeIST(visit.registrationDate || visit.createdAt)} IST
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        Business day: {formatBusinessDateDDMMYYYY(visit.businessDate)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Consent:{' '}
+                        <strong
+                          className={
+                            customer?.whatsappConsent === 'yes'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : customer?.whatsappConsent === 'no'
+                              ? 'text-slate-600 dark:text-slate-300'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }
+                        >
+                          {customer?.whatsappConsent === 'yes'
+                            ? 'Yes'
+                            : customer?.whatsappConsent === 'no'
+                            ? 'No'
+                            : 'Unknown'}
+                        </strong>
+                      </span>
+                    </div>
+                    {rowCustomerId && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openSingleDeleteDialog(visit, customer, displayMobile);
+                        }}
+                        className="text-rose-600 dark:text-rose-400 font-semibold hover:underline cursor-pointer shrink-0"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -1091,6 +1456,193 @@ export const CustomerDatabaseView: React.FC<CustomerDatabaseViewProps> = ({
         }}
         showToast={showToast}
       />
+
+      {/* Delete Confirmation Modal */}
+      {deleteDialog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="customer-delete-dialog-title"
+          onClick={closeDeleteDialog}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') closeDeleteDialog();
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[1px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-xl border p-5 shadow-xl space-y-4 ${
+              isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-slate-200'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h2
+                  id="customer-delete-dialog-title"
+                  className="text-base font-bold text-slate-900 dark:text-white"
+                >
+                  {deleteDialog.mode === 'single'
+                    ? 'Delete customer?'
+                    : deleteDialog.mode === 'selected'
+                    ? `Delete ${deleteDialog.customerIds.length} selected ${
+                        deleteDialog.customerIds.length === 1 ? 'customer' : 'customers'
+                      }?`
+                    : `Delete all ${deleteDialog.customerIds.length} matching ${
+                        deleteDialog.customerIds.length === 1 ? 'customer' : 'customers'
+                      }?`}
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {deleteDialog.mode === 'single' ? (
+                    <>
+                      This will permanently remove{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {deleteDialog.singleLabel}
+                      </strong>{' '}
+                      and{' '}
+                      <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                        {deleteDialog.totalVisits}
+                      </strong>{' '}
+                      {deleteDialog.totalVisits === 1 ? 'visit record' : 'visit records'}.
+                    </>
+                  ) : deleteDialog.mode === 'selected' ? (
+                    <>
+                      This will permanently remove{' '}
+                      <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                        {deleteDialog.customerIds.length}
+                      </strong>{' '}
+                      selected {deleteDialog.customerIds.length === 1 ? 'customer' : 'customers'}{' '}
+                      and{' '}
+                      <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                        {deleteDialog.totalVisits}
+                      </strong>{' '}
+                      total {deleteDialog.totalVisits === 1 ? 'visit record' : 'visit records'}.
+                    </>
+                  ) : (
+                    <>
+                      This will permanently remove{' '}
+                      <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                        {deleteDialog.customerIds.length}
+                      </strong>{' '}
+                      {deleteDialog.customerIds.length === 1 ? 'customer' : 'customers'}{' '}
+                      {deleteDialog.scopeLabel}, along with{' '}
+                      <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                        {deleteDialog.totalVisits}
+                      </strong>{' '}
+                      total {deleteDialog.totalVisits === 1 ? 'visit record' : 'visit records'}.
+                    </>
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  All visits for each deleted customer (including visits on other dates) are
+                  removed in one transaction. Other app data is untouched.
+                </p>
+              </div>
+            </div>
+
+            {deleteDialog.mode !== 'single' && (
+              <div
+                className={`p-3 rounded-lg border space-y-2 ${
+                  isDarkMode
+                    ? 'bg-slate-900/70 border-slate-700'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <p className="text-xs text-slate-700 dark:text-slate-200 font-medium">
+                  Want a copy before deleting?
+                </p>
+                <button
+                  type="button"
+                  disabled={isBackingUpBeforeDelete || isDeleting || !backupExportScope}
+                  onClick={() => void handleBackupBeforeDelete()}
+                  className={`w-full min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 ${
+                    isDarkMode
+                      ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-100'
+                      : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <Download className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                  <span>
+                    {isBackingUpBeforeDelete
+                      ? 'Downloading backup...'
+                      : backupExportScope === 'all'
+                      ? 'Download backup CSV (All dates)'
+                      : `Download backup CSV (${formatBusinessDateDDMMYYYY(backupExportScope)})`}
+                  </span>
+                </button>
+                {deleteBackupStatus && (
+                  <p
+                    className={`text-[11px] ${
+                      deleteBackupStatus.isError
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {deleteBackupStatus.text}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {deleteDialog.mode === 'all' && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="delete-all-confirm-input"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Type <span className="font-mono text-rose-600 dark:text-rose-400">DELETE</span> to
+                  confirm
+                </label>
+                <input
+                  id="delete-all-confirm-input"
+                  type="text"
+                  autoComplete="off"
+                  value={deleteConfirmInput}
+                  onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                  placeholder="DELETE"
+                  className={`w-full px-3 py-2 rounded-lg border text-sm font-mono min-h-[40px] ${
+                    isDarkMode
+                      ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
+                  }`}
+                />
+              </div>
+            )}
+
+            {deleteError && (
+              <div className="p-2.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={closeDeleteDialog}
+                className={`min-h-[38px] px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                  isDarkMode
+                    ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!isDeleteConfirmEnabled}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[38px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
+              >
+                {isDeleting ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

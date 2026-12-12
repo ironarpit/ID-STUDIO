@@ -11,6 +11,7 @@ import {
   getVisitsByMobile,
   normalizeCustomerMobile,
   registerCustomerVisit,
+  resolveVisitBusinessDateForSameDayCheck,
   updateCustomerAuthorized,
 } from './customerStorage';
 
@@ -193,7 +194,7 @@ export async function lookupQuickEntryMobile(
 
   const visits = await getVisitsByMobile(customer.normalizedMobile);
   const todayVisit =
-    visits.find((v) => (v.businessDate || '').trim() === todayBusinessDate) || null;
+    visits.find((v) => resolveVisitBusinessDateForSameDayCheck(v) === todayBusinessDate) || null;
   return {
     validMobile: true,
     normalization,

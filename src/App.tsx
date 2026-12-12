@@ -79,7 +79,7 @@ import { WhatsAppCampaignManagerView } from './components/customerIq/WhatsAppCam
 import { Product, StockReportMeta, ScanHistoryItem, AnalyticsViewType, AppMode, ComputedProductAnalytics, AuditSession, AuditProductResult, AuditType, UploadProgressData, FocusMaster, FocusType, CustomerRecord, CustomerVisitRecord, WhatsAppCampaignRecord } from './types';
 import { createSession } from './utils/auditStorage';
 import { loadAllFocusMasters, saveFocusMaster, setActiveFocusMaster, deleteFocusMaster } from './utils/focusStorage';
-import { CUSTOMERS_CHANGED_EVENT, computeCustomerDashboardStats, getAllCustomers, getAllVisits, backfillCustomerBusinessDatesDB, migrateCustomersToVisitsDB } from './utils/customerStorage';
+import { CUSTOMERS_CHANGED_EVENT, computeCustomerDashboardStats, getAllCustomers, getAllVisits, backfillCustomerBusinessDatesDB, backfillBusinessDatesToMidnightISTDB, migrateCustomersToVisitsDB } from './utils/customerStorage';
 import { CAMPAIGNS_CHANGED_EVENT, getAllCampaigns } from './utils/whatsappCampaigns';
 import { playSuccessBeep, playErrorBeep, playWarningBeep, triggerVibration } from './utils/audio';
 import { cleanBarcode } from './utils/fileParser';
@@ -293,8 +293,9 @@ export default function App() {
   };
 
   useEffect(() => {
-    void backfillCustomerBusinessDatesDB()
-      .then(() => migrateCustomersToVisitsDB())
+    void migrateCustomersToVisitsDB()
+      .then(() => backfillCustomerBusinessDatesDB())
+      .then(() => backfillBusinessDatesToMidnightISTDB())
       .finally(() => {
         loadCustomersData();
       });
