@@ -1035,6 +1035,7 @@ export class CentralControlClient {
   }
 
   public async signInWithGoogleAndRegister(): Promise<CentralControlStatusSnapshot> {
+    console.info('[CentralControl] Authentication started');
     if (!this.config.enforcementActive) {
       return this.evaluateAccess();
     }
@@ -1046,6 +1047,7 @@ export class CentralControlClient {
     this.inFlightOnlineEvaluation = null;
 
     const identity = await this.ensureIdentity();
+    console.info('[CentralControl] Device identity loaded:', identity.installationId);
     if (!this.isOnlineFn()) {
       return {
         screen: 'connection_required',
@@ -1098,6 +1100,7 @@ export class CentralControlClient {
       };
     };
     try {
+      console.info('[CentralControl] Registration request sent for installationId:', identity.installationId);
       regRes = await this.apiJson('/api/client/register', {
         method: 'POST',
         body: JSON.stringify({
@@ -1110,7 +1113,9 @@ export class CentralControlClient {
           googleIdToken: googleAuth.idToken,
         }),
       });
+      console.info('[CentralControl] Backend response received, status:', regRes.status);
     } catch (err) {
+      console.error('[CentralControl] Registration request failed:', err);
       if (err instanceof NetworkUnavailableError) {
         throw new Error(
           `Google Sign-In succeeded, but ID STUDIO could not reach the authorization server. Check your internet connection and retry. (${err.message})`
@@ -1120,8 +1125,11 @@ export class CentralControlClient {
     }
 
     if (regRes.status !== 200 || !regRes.data.challenge) {
+      console.warn('[CentralControl] Registration rejected by server:', regRes.data);
       throw new Error(regRes.data.message || regRes.data.error || 'Device registration failed.');
     }
+
+    console.info('[CentralControl] Registration accepted, status:', regRes.data.status);
 
     if (regRes.data.leasePublicKeyJwk && !this.config.pinnedLeasePublicKeyJwk) {
       this.discoveredLeasePublicKeyJwk = sanitizePublicVerifyJwk(regRes.data.leasePublicKeyJwk);
@@ -1134,13 +1142,15 @@ export class CentralControlClient {
     };
     await this.saveProfile(profile);
 
-    return this.runChallengeAndAuthorize({
+    const authResult = await this.runChallengeAndAuthorize({
       identity,
       profile,
       challenge: regRes.data.challenge,
       googleIdToken: googleAuth.idToken,
       expectedEpoch: signInEpoch,
     });
+    console.info('[CentralControl] Authentication succeeded');
+    return authResult;
   }
 
   public async switchGoogleAccount(): Promise<CentralControlStatusSnapshot> {

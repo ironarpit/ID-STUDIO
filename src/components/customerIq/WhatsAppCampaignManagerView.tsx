@@ -269,11 +269,11 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              WHATSAPP CAMPAIGN MANAGER
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+              Campaigns
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Official Click-to-Chat campaigns for consented customers · Manual one-by-one confirmation · Local campaign history
           </p>
         </div>
@@ -283,10 +283,10 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
             type="button"
             onClick={() => setMode('create')}
             disabled={customers.length === 0}
-            className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 active:bg-violet-800 text-white text-xs sm:text-sm font-semibold cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+            className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 active:bg-violet-800 text-white text-xs font-semibold cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
           >
             <Plus className="w-4 h-4 shrink-0" />
-            <span>CREATE NEW CAMPAIGN</span>
+            <span>Create New Campaign</span>
           </button>
         </div>
       </div>
@@ -342,15 +342,6 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
               Each ID STUDIO installation tracks its own independent campaign history
             </p>
           </div>
-          {customers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigateView('customer_list')}
-              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
-            >
-              Customer Database ({customers.length.toLocaleString('en-IN')})
-            </button>
-          )}
         </div>
 
         {customers.length === 0 ? (
@@ -361,45 +352,37 @@ export const WhatsAppCampaignManagerView: React.FC<WhatsAppCampaignManagerViewPr
                 Add customers before creating a campaign
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Register customers with WhatsApp marketing consent or import a customer file from another PC.
+                Add customers in Quick Entry or import a JSON/CSV file in All Customers.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => onNavigateView('customer_register')}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer"
+                onClick={() => onNavigateView('customer_quick_entry')}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer"
               >
-                Register Customer
+                Go to Quick Entry
               </button>
               <button
                 type="button"
-                onClick={() => onNavigateView('customer_import_export')}
-                className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                onClick={() => onNavigateView('customer_list')}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
-                Import Customers
+                Open All Customers
               </button>
             </div>
           </div>
         ) : campaigns.length === 0 ? (
-          <div className="p-6 text-center space-y-3">
+          <div className="p-6 text-center space-y-2">
             <MessageSquare className="w-8 h-8 text-violet-500 mx-auto" />
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 No WhatsApp campaigns created on this device yet
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Select consented customers, compose a Gujarati or English message with {'{CustomerName}'}, and open chats one by one.
+                Use Create New Campaign above to pick consented customers, compose a Gujarati or English message with {'{CustomerName}'}, and open chats one by one.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setMode('create')}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              <span>CREATE NEW CAMPAIGN</span>
-            </button>
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">

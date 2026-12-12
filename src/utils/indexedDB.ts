@@ -1,7 +1,7 @@
 import { Product, StockReportMeta, ScanHistoryItem, AuditSession, AuditProductResult, FocusMaster, PhysicalFocusCheckSession, BarcodeMasterItem, BarcodeMasterStatus, NearExpiryBatch, NearExpiryItem, BarcodeOverride, StockVariation, PurchaseResponsibilityMeta, PurchaseResponsibilityRecord } from '../types';
 
 export const DB_NAME = 'BSMIQOfflineOnlyDB_v1';
-export const DB_VERSION = 18;
+export const DB_VERSION = 19;
 export const IDB_BLOCKED_EVENT = 'bsm_idb_upgrade_blocked';
 export const IDB_VERSIONCHANGE_EVENT = 'bsm_idb_versionchange';
 export const BLOCKED_UPGRADE_MESSAGE =
@@ -25,6 +25,8 @@ export const STORE_PURCHASE_RECORDS = 'purchase_responsibility_records';
 export const STORE_CUSTOMERS = 'customers';
 export const STORE_CUSTOMER_ACTIVITY = 'customer_activity';
 export const STORE_CUSTOMER_CAMPAIGNS = 'customer_campaigns';
+export const STORE_VISITS = 'visits';
+export const VISITS_V19_MIGRATED_META_KEY = 'customer_visits_v19_migrated';
 
 let cachedDBPromise: Promise<IDBDatabase> | null = null;
 const activeConnections = new Set<IDBDatabase>();
@@ -166,6 +168,51 @@ export function ensureObjectStoresAndIndexes(db: IDBDatabase, transaction: IDBTr
   ensureIndexIfAbsent(campaignsStore, 'createdAt', 'createdAt');
   ensureIndexIfAbsent(campaignsStore, 'status', 'status');
   ensureIndexIfAbsent(campaignsStore, 'updatedAt', 'updatedAt');
+
+  // Customer IQ Visits log store (v19): create only if absent, preserve all existing stores/records
+  const createdVisitsStore = !db.objectStoreNames.contains(STORE_VISITS);
+  let visitsStore: IDBObjectStore | null = null;
+  if (createdVisitsStore) {
+    visitsStore = db.createObjectStore(STORE_VISITS, { keyPath: 'visit_id' });
+  } else if (transaction) {
+    visitsStore = transaction.objectStore(STORE_VISITS);
+  }
+  ensureIndexIfAbsent(visitsStore, 'businessDate', 'businessDate');
+  ensureIndexIfAbsent(visitsStore, 'normalized_mobile', 'normalized_mobile');
+
+  // Non-destructive one-time migration during v18 -> v19 upgrade using stored businessDate verbatim
+  if (createdVisitsStore && transaction && customersStore && visitsStore) {
+    const metaStore = db.objectStoreNames.contains(STORE_META)
+      ? transaction.objectStore(STORE_META)
+      : null;
+    const customersReq = customersStore.getAll();
+    customersReq.onsuccess = () => {
+      const existingCustomers = (customersReq.result || []) as Array<{
+        id?: string;
+        normalizedMobile?: string;
+        name?: string;
+        registrationDate?: string;
+        businessDate?: string;
+        createdAt?: string;
+      }>;
+      const nowIso = new Date().toISOString();
+      for (const cust of existingCustomers) {
+        if (!cust || !cust.id) continue;
+        visitsStore!.put({
+          visit_id: `VISIT-MIG-${cust.id}`,
+          customer_id: cust.id,
+          normalized_mobile: cust.normalizedMobile || '',
+          name: cust.name || '',
+          registrationDate: cust.registrationDate || cust.createdAt || '',
+          businessDate: cust.businessDate || '',
+          createdAt: cust.createdAt || cust.registrationDate || nowIso,
+        });
+      }
+      if (metaStore) {
+        metaStore.put(true, VISITS_V19_MIGRATED_META_KEY);
+      }
+    };
+  }
 }
 
 export function openDB(): Promise<IDBDatabase> {

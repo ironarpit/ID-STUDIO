@@ -39,8 +39,6 @@ import {
   ArrowLeft,
   Calendar,
   Users,
-  UserPlus,
-  ArrowUpDown,
   MessageSquare
 } from 'lucide-react';
 import { AnalyticsViewType, AppMode, StockReportMeta } from '../types';
@@ -208,10 +206,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isCustomerView =
     currentView === 'customer_quick_entry' ||
-    currentView === 'customer_dashboard' ||
-    currentView === 'customer_register' ||
     currentView === 'customer_list' ||
-    currentView === 'customer_import_export' ||
     currentView === 'customer_campaigns';
 
   const isStockView = !isHomeView && !isFocusView && !isFloorView && !isCustomerView;
@@ -405,20 +400,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         {
           id: 'customer_quick_entry',
-          label: 'Quick Entry (POS)',
+          label: 'Quick Entry',
           icon: Zap,
-          activeBg: 'bg-violet-600 text-white shadow-xs',
-        },
-        {
-          id: 'customer_dashboard',
-          label: 'Customer Dashboard',
-          icon: LayoutDashboard,
-          activeBg: 'bg-violet-600 text-white shadow-xs',
-        },
-        {
-          id: 'customer_register',
-          label: 'Register Customer',
-          icon: UserPlus,
           activeBg: 'bg-violet-600 text-white shadow-xs',
         },
         {
@@ -430,16 +413,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'customer_campaigns',
-          label: 'WhatsApp Campaigns',
+          label: 'Campaigns',
           icon: MessageSquare,
           badge: activeCampaignsCount > 0 ? activeCampaignsCount : null,
           badgeColor: 'bg-violet-600 text-white',
-          activeBg: 'bg-violet-600 text-white shadow-xs',
-        },
-        {
-          id: 'customer_import_export',
-          label: 'Import & Export',
-          icon: ArrowUpDown,
           activeBg: 'bg-violet-600 text-white shadow-xs',
         },
       ],

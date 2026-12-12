@@ -4,13 +4,18 @@ import {
   CustomerDashboardStats,
   CustomerRecord,
   CustomerStatus,
+  CustomerVisitRecord,
+  RegisterCustomerWithVisitResult,
   WhatsAppChannelStatus,
   WhatsAppConsentStatus,
   WhatsAppGroupStatus,
 } from '../types';
+import { getBusinessDateIST } from './businessDay';
 import {
   STORE_CUSTOMERS,
   STORE_CUSTOMER_ACTIVITY,
+  STORE_VISITS,
+  VISITS_V19_MIGRATED_META_KEY,
   openDB,
 } from './indexedDB';
 
@@ -82,6 +87,24 @@ export function generateActivityId(): string {
   const ts = Date.now().toString(36);
   const rand = Math.random().toString(36).slice(2, 8);
   return `cact_${ts}_${rand}`;
+}
+
+export function generateVisitId(): string {
+  const ts = Date.now().toString(36).toUpperCase();
+  let rand = '';
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+      const bytes = new Uint8Array(4);
+      globalThis.crypto.getRandomValues(bytes);
+      rand = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+  } catch {
+    rand = '';
+  }
+  if (!rand) {
+    rand = Math.random().toString(36).slice(2, 10).toUpperCase();
+  }
+  return `VISIT-${ts}-${rand}`;
 }
 
 /**
@@ -253,6 +276,208 @@ export async function getAllCustomers(): Promise<CustomerRecord[]> {
   }
 }
 
+export interface VisitMigrationResult {
+  migratedCount: number;
+  alreadyMigrated: boolean;
+}
+
+const migratedVisitsDbSet = new WeakSet<IDBDatabase>();
+
+/**
+ * Idempotently ensures every existing customer record has at least one row in the "visits" store,
+ * copying its stored registrationDate, businessDate (never recomputed), and name.
+ */
+export async function migrateCustomersToVisitsDB(): Promise<VisitMigrationResult> {
+  return runWithCustomerWriteLock(async () => {
+    const empty: VisitMigrationResult = { migratedCount: 0, alreadyMigrated: false };
+    try {
+      const db = await openDB();
+      if (
+        !db.objectStoreNames.contains(STORE_CUSTOMERS) ||
+        !db.objectStoreNames.contains(STORE_VISITS)
+      ) {
+        return empty;
+      }
+
+      const hasMeta = db.objectStoreNames.contains(STORE_META_NAME);
+      const stores = hasMeta
+        ? [STORE_CUSTOMERS, STORE_VISITS, STORE_META_NAME]
+        : [STORE_CUSTOMERS, STORE_VISITS];
+      const tx = db.transaction(stores, 'readwrite');
+      const customersStore = tx.objectStore(STORE_CUSTOMERS);
+      const visitsStore = tx.objectStore(STORE_VISITS);
+      const metaStore = hasMeta ? tx.objectStore(STORE_META_NAME) : null;
+
+      const doneInMeta = metaStore
+        ? await new Promise<boolean>((resolve, reject) => {
+            const req = metaStore.get(VISITS_V19_MIGRATED_META_KEY);
+            req.onsuccess = () => resolve(req.result === true);
+            req.onerror = () => reject(req.error);
+          })
+        : false;
+
+      if (doneInMeta) {
+        migratedVisitsDbSet.add(db);
+        return { migratedCount: 0, alreadyMigrated: true };
+      }
+
+      const [allCustomers, existingVisits] = await Promise.all([
+        new Promise<CustomerRecord[]>((resolve, reject) => {
+          const req = customersStore.getAll();
+          req.onsuccess = () => resolve((req.result || []) as CustomerRecord[]);
+          req.onerror = () => reject(req.error);
+        }),
+        new Promise<CustomerVisitRecord[]>((resolve, reject) => {
+          const req = visitsStore.getAll();
+          req.onsuccess = () => resolve((req.result || []) as CustomerVisitRecord[]);
+          req.onerror = () => reject(req.error);
+        }),
+      ]);
+
+      const existingVisitIds = new Set(existingVisits.map((v) => v.visit_id));
+      const customersWithVisit = new Set(existingVisits.map((v) => v.customer_id));
+      const nowIso = new Date().toISOString();
+      let migratedCount = 0;
+
+      for (const cust of allCustomers) {
+        if (!cust || !cust.id) continue;
+        const deterministicId = `VISIT-MIG-${cust.id}`;
+        if (existingVisitIds.has(deterministicId) || customersWithVisit.has(cust.id)) {
+          continue;
+        }
+        const visit: CustomerVisitRecord = {
+          visit_id: deterministicId,
+          customer_id: cust.id,
+          normalized_mobile: cust.normalizedMobile,
+          name: cust.name,
+          registrationDate: cust.registrationDate || cust.createdAt || '',
+          businessDate: cust.businessDate || '',
+          createdAt: cust.createdAt || cust.registrationDate || nowIso,
+        };
+        visitsStore.put(visit);
+        migratedCount++;
+      }
+
+      if (metaStore) {
+        metaStore.put(true, VISITS_V19_MIGRATED_META_KEY);
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('Visit migration transaction aborted.'));
+      });
+
+      migratedVisitsDbSet.add(db);
+      if (migratedCount > 0) {
+        emitCustomersChanged();
+      }
+      return { migratedCount, alreadyMigrated: false };
+    } catch (err) {
+      console.error('Failed to migrate customers to visits store:', err);
+      return empty;
+    }
+  });
+}
+
+async function ensureVisitsMigratedIfNeeded(db: IDBDatabase): Promise<void> {
+  if (!migratedVisitsDbSet.has(db)) {
+    await migrateCustomersToVisitsDB();
+  }
+}
+
+export async function getAllVisits(): Promise<CustomerVisitRecord[]> {
+  try {
+    const db = await openDB();
+    if (!db.objectStoreNames.contains(STORE_VISITS)) return [];
+    await ensureVisitsMigratedIfNeeded(db);
+    const tx = db.transaction(STORE_VISITS, 'readonly');
+    const req = tx.objectStore(STORE_VISITS).getAll();
+    return await new Promise<CustomerVisitRecord[]>((resolve, reject) => {
+      req.onsuccess = () => {
+        const list = (req.result || []) as CustomerVisitRecord[];
+        list.sort(
+          (a, b) =>
+            (new Date(b.registrationDate || b.createdAt).getTime() || 0) -
+            (new Date(a.registrationDate || a.createdAt).getTime() || 0)
+        );
+        resolve(list);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('getAllVisits error:', err);
+    return [];
+  }
+}
+
+export async function getVisitsByBusinessDate(businessDate: string): Promise<CustomerVisitRecord[]> {
+  const cleanDate = (businessDate || '').trim();
+  if (!cleanDate) return [];
+  try {
+    const db = await openDB();
+    if (!db.objectStoreNames.contains(STORE_VISITS)) return [];
+    await ensureVisitsMigratedIfNeeded(db);
+    const tx = db.transaction(STORE_VISITS, 'readonly');
+    const index = tx.objectStore(STORE_VISITS).index('businessDate');
+    const req = index.getAll(cleanDate);
+    return await new Promise<CustomerVisitRecord[]>((resolve, reject) => {
+      req.onsuccess = () => {
+        const list = (req.result || []) as CustomerVisitRecord[];
+        list.sort(
+          (a, b) =>
+            (new Date(a.registrationDate || a.createdAt).getTime() || 0) -
+            (new Date(b.registrationDate || b.createdAt).getTime() || 0)
+        );
+        resolve(list);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('getVisitsByBusinessDate error:', err);
+    return [];
+  }
+}
+
+export async function getVisitsByMobile(mobileInput: string): Promise<CustomerVisitRecord[]> {
+  const norm = normalizeCustomerMobile(mobileInput);
+  const mobileKey = norm.isValid ? norm.normalizedMobile : (mobileInput || '').trim();
+  if (!mobileKey) return [];
+  try {
+    const db = await openDB();
+    if (!db.objectStoreNames.contains(STORE_VISITS)) return [];
+    await ensureVisitsMigratedIfNeeded(db);
+    const tx = db.transaction(STORE_VISITS, 'readonly');
+    const index = tx.objectStore(STORE_VISITS).index('normalized_mobile');
+    const req = index.getAll(mobileKey);
+    return await new Promise<CustomerVisitRecord[]>((resolve, reject) => {
+      req.onsuccess = () => {
+        const list = (req.result || []) as CustomerVisitRecord[];
+        list.sort(
+          (a, b) =>
+            (new Date(a.registrationDate || a.createdAt).getTime() || 0) -
+            (new Date(b.registrationDate || b.createdAt).getTime() || 0)
+        );
+        resolve(list);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('getVisitsByMobile error:', err);
+    return [];
+  }
+}
+
+export async function findVisitForMobileOnBusinessDate(
+  mobileInput: string,
+  businessDate: string
+): Promise<CustomerVisitRecord | null> {
+  const cleanDate = (businessDate || '').trim();
+  if (!cleanDate) return null;
+  const visits = await getVisitsByMobile(mobileInput);
+  return visits.find((v) => (v.businessDate || '').trim() === cleanDate) || null;
+}
+
 export async function getCustomerById(id: string): Promise<CustomerRecord | null> {
   if (!id) return null;
   const db = await openDB();
@@ -307,10 +532,18 @@ export interface RegisterCustomerInput {
   notes?: string;
 }
 
-export async function registerCustomer(
+/**
+ * Registers a customer visit atomically across the "customers" and "visits" stores:
+ * - New mobile: creates the customer profile and its first visit row.
+ * - Repeat mobile on a different IST businessDate: appends a new visit row; updates the customer's
+ *   current name and updatedAt ONLY if the name changed (old visit rows keep their original names).
+ * - Repeat mobile on the same IST businessDate: does NOT add a second visit; returns the existing
+ *   visit for that day with status 'already_registered_today' and message 'already registered today'.
+ */
+export async function registerCustomerVisit(
   input: RegisterCustomerInput,
   options?: { emitEvent?: boolean; activityAction?: CustomerActivityAction; activitySummary?: string }
-): Promise<CustomerRecord> {
+): Promise<RegisterCustomerWithVisitResult> {
   const trimmedName = (input.name || '').trim();
   if (!trimmedName) {
     throw new Error('Customer name is required.');
@@ -323,7 +556,10 @@ export async function registerCustomer(
 
   return runWithCustomerWriteLock(async () => {
     const db = await openDB();
-    if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) {
+    if (
+      !db.objectStoreNames.contains(STORE_CUSTOMERS) ||
+      !db.objectStoreNames.contains(STORE_VISITS)
+    ) {
       throw new Error('Customer database store is not initialized.');
     }
 
@@ -333,6 +569,7 @@ export async function registerCustomer(
       regDateParsed && !Number.isNaN(regDateParsed.getTime())
         ? regDateParsed.toISOString()
         : nowIso;
+    const businessDate = getBusinessDateIST(new Date(registrationDate).getTime());
 
     const consentGiven = input.whatsappConsent === 'yes';
     let consentDate: string | null = null;
@@ -344,10 +581,15 @@ export async function registerCustomer(
           : nowIso;
     }
 
-    const tx = db.transaction([STORE_CUSTOMERS, STORE_CUSTOMER_ACTIVITY], 'readwrite');
+    const tx = db.transaction(
+      [STORE_CUSTOMERS, STORE_VISITS, STORE_CUSTOMER_ACTIVITY],
+      'readwrite'
+    );
     const customersStore = tx.objectStore(STORE_CUSTOMERS);
+    const visitsStore = tx.objectStore(STORE_VISITS);
     const activityStore = tx.objectStore(STORE_CUSTOMER_ACTIVITY);
     const mobileIndex = customersStore.index('normalizedMobile');
+    const visitMobileIndex = visitsStore.index('normalized_mobile');
 
     const existingByMobile = await new Promise<CustomerRecord | undefined>((resolve, reject) => {
       const checkReq = mobileIndex.get(norm.normalizedMobile);
@@ -356,7 +598,91 @@ export async function registerCustomer(
     });
 
     if (existingByMobile) {
-      throw new DuplicateCustomerError(existingByMobile);
+      const existingVisits = await new Promise<CustomerVisitRecord[]>((resolve, reject) => {
+        const vReq = visitMobileIndex.getAll(existingByMobile.normalizedMobile);
+        vReq.onsuccess = () => resolve((vReq.result || []) as CustomerVisitRecord[]);
+        vReq.onerror = () => reject(vReq.error);
+      });
+
+      const sameDayVisit = existingVisits.find(
+        (v) => (v.businessDate || '').trim() === businessDate
+      );
+      if (sameDayVisit) {
+        return {
+          customer: existingByMobile,
+          visit: sameDayVisit,
+          status: 'already_registered_today',
+          message: 'already registered today',
+        };
+      }
+
+      const newVisit: CustomerVisitRecord = {
+        visit_id: generateVisitId(),
+        customer_id: existingByMobile.id,
+        normalized_mobile: existingByMobile.normalizedMobile,
+        name: trimmedName,
+        registrationDate,
+        businessDate,
+        createdAt: nowIso,
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        const addVisitReq = visitsStore.add(newVisit);
+        addVisitReq.onsuccess = () => resolve();
+        addVisitReq.onerror = () => reject(addVisitReq.error);
+      });
+
+      // Update current customer profile name & updatedAt ONLY if name changed; leave old visit names intact
+      const nameChanged = trimmedName !== existingByMobile.name;
+      const resultCustomer: CustomerRecord = nameChanged
+        ? {
+            ...existingByMobile,
+            name: trimmedName,
+            updatedAt: nowIso,
+          }
+        : existingByMobile;
+
+      if (nameChanged) {
+        await new Promise<void>((resolve, reject) => {
+          const putReq = customersStore.put(resultCustomer);
+          putReq.onsuccess = () => resolve();
+          putReq.onerror = () => reject(putReq.error);
+        });
+      }
+
+      const activity: CustomerActivityEntry = {
+        id: generateActivityId(),
+        customerId: resultCustomer.id,
+        normalizedMobile: resultCustomer.normalizedMobile,
+        action: options?.activityAction || 'repeat_visit',
+        summary:
+          options?.activitySummary ||
+          `Repeat visit for ${newVisit.name} (${resultCustomer.displayMobile}) on business date ${businessDate}.`,
+        timestamp: nowIso,
+        details: {
+          visitId: newVisit.visit_id,
+          registrationDate,
+          businessDate,
+          nameChanged,
+        },
+      };
+      activityStore.put(activity);
+
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed to save repeat visit transaction.'));
+        tx.onabort = () => reject(tx.error || new Error('Repeat visit transaction aborted.'));
+      });
+
+      if (options?.emitEvent !== false) {
+        emitCustomersChanged();
+      }
+      return {
+        customer: resultCustomer,
+        visit: newVisit,
+        status: 'added_visit',
+        message: `Visit recorded for ${newVisit.name} (${resultCustomer.displayMobile}).`,
+      };
     }
 
     let candidateId = (input.id || '').trim() || generateStableCustomerId();
@@ -377,6 +703,7 @@ export async function registerCustomer(
       displayMobile: norm.displayMobile,
       status: input.status === 'inactive' ? 'inactive' : 'active',
       registrationDate,
+      businessDate,
       registrationSource: (input.registrationSource || 'billing_counter').trim() || 'billing_counter',
       whatsappConsent:
         input.whatsappConsent === 'yes'
@@ -394,26 +721,27 @@ export async function registerCustomer(
       updatedAt: nowIso,
     };
 
-    try {
-      await new Promise<void>((resolve, reject) => {
-        // Strict store.add() ensures IndexedDB unique index prevents silent overwrite
-        const addReq = customersStore.add(record);
-        addReq.onsuccess = () => resolve();
-        addReq.onerror = () => reject(addReq.error);
-      });
-    } catch (err: any) {
-      if (err && err.name === 'ConstraintError') {
-        const collision = await new Promise<CustomerRecord | undefined>((resolve) => {
-          const req = mobileIndex.get(norm.normalizedMobile);
-          req.onsuccess = () => resolve(req.result as CustomerRecord | undefined);
-          req.onerror = () => resolve(undefined);
-        });
-        if (collision) {
-          throw new DuplicateCustomerError(collision);
-        }
-      }
-      throw err;
-    }
+    const firstVisit: CustomerVisitRecord = {
+      visit_id: generateVisitId(),
+      customer_id: record.id,
+      normalized_mobile: record.normalizedMobile,
+      name: record.name,
+      registrationDate: record.registrationDate,
+      businessDate: record.businessDate,
+      createdAt: nowIso,
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const addReq = customersStore.add(record);
+      addReq.onsuccess = () => resolve();
+      addReq.onerror = () => reject(addReq.error);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const addVisitReq = visitsStore.add(firstVisit);
+      addVisitReq.onsuccess = () => resolve();
+      addVisitReq.onerror = () => reject(addVisitReq.error);
+    });
 
     const activity: CustomerActivityEntry = {
       id: generateActivityId(),
@@ -422,13 +750,15 @@ export async function registerCustomer(
       action: options?.activityAction || 'registered',
       summary:
         options?.activitySummary ||
-        `Registered ${record.name} (${record.displayMobile}) via ${record.registrationSource}. WhatsApp Consent: ${record.whatsappConsent.toUpperCase()}.`,
+        `Registered ${record.name} (${record.displayMobile}) via ${record.registrationSource}. WhatsApp Consent: ${record.whatsappConsent.toUpperCase()}. Business Date: ${businessDate}.`,
       timestamp: nowIso,
       details: {
+        visitId: firstVisit.visit_id,
         registrationSource: record.registrationSource,
         whatsappConsent: record.whatsappConsent,
         whatsappChannelStatus: record.whatsappChannelStatus,
         whatsappGroupStatus: record.whatsappGroupStatus,
+        businessDate,
       },
     };
     activityStore.put(activity);
@@ -442,7 +772,168 @@ export async function registerCustomer(
     if (options?.emitEvent !== false) {
       emitCustomersChanged();
     }
-    return record;
+    return {
+      customer: record,
+      visit: firstVisit,
+      status: 'created_customer',
+      message: `Saved ${record.name} (${record.displayMobile}).`,
+    };
+  });
+}
+
+export async function registerCustomer(
+  input: RegisterCustomerInput,
+  options?: { emitEvent?: boolean; activityAction?: CustomerActivityAction; activitySummary?: string }
+): Promise<CustomerRecord> {
+  const result = await registerCustomerVisit(input, options);
+  return result.customer;
+}
+
+const STORE_META_NAME = 'meta';
+const BUSINESS_DATE_V2_META_KEY = 'customer_business_date_v2_corrected';
+const BUSINESS_DATE_V2_STORAGE_KEY = 'bsm_customer_business_date_v2_corrected';
+
+export interface BusinessDateBackfillSample {
+  id: string;
+  sourceDate: string;
+  before: string | undefined;
+  after: string;
+}
+
+export interface BusinessDateBackfillResult {
+  updatedCount: number;
+  recomputedAll: boolean;
+  samples: BusinessDateBackfillSample[];
+}
+
+export async function backfillCustomerBusinessDatesDB(): Promise<BusinessDateBackfillResult> {
+  return runWithCustomerWriteLock(async () => {
+    const emptyResult: BusinessDateBackfillResult = {
+      updatedCount: 0,
+      recomputedAll: false,
+      samples: [],
+    };
+    try {
+      const db = await openDB();
+      if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) return emptyResult;
+
+      let doneInLocalStorage = false;
+      try {
+        doneInLocalStorage =
+          typeof localStorage !== 'undefined' &&
+          localStorage.getItem(BUSINESS_DATE_V2_STORAGE_KEY) === '1';
+      } catch {
+        doneInLocalStorage = false;
+      }
+
+      const hasMetaStore = db.objectStoreNames.contains(STORE_META_NAME);
+      const storeNames = hasMetaStore ? [STORE_CUSTOMERS, STORE_META_NAME] : [STORE_CUSTOMERS];
+      const tx = db.transaction(storeNames, 'readwrite');
+      const store = tx.objectStore(STORE_CUSTOMERS);
+      const metaStore = hasMetaStore ? tx.objectStore(STORE_META_NAME) : null;
+
+      const doneInMeta = metaStore
+        ? await new Promise<boolean>((resolve, reject) => {
+            const flagReq = metaStore.get(BUSINESS_DATE_V2_META_KEY);
+            flagReq.onsuccess = () => resolve(flagReq.result === true);
+            flagReq.onerror = () => reject(flagReq.error);
+          })
+        : false;
+
+      // Run a one-time recomputation for the corrected IST noon rule (before noon = previous day).
+      // Subsequent runs only populate records missing businessDate so later repeat visits are preserved.
+      const needsOneTimeCorrection = !doneInLocalStorage && !doneInMeta;
+
+      const allCustomers = await new Promise<CustomerRecord[]>((resolve, reject) => {
+        const req = store.getAll();
+        req.onsuccess = () => resolve(req.result as CustomerRecord[]);
+        req.onerror = () => reject(req.error);
+      });
+
+      let updatedCount = 0;
+      const samples: BusinessDateBackfillSample[] = [];
+
+      for (const cust of allCustomers) {
+        const sourceDate = cust.registrationDate || cust.createdAt || '';
+        const parsedMs = sourceDate ? new Date(sourceDate).getTime() : Number.NaN;
+
+        if (Number.isNaN(parsedMs)) {
+          if (!cust.businessDate) {
+            const fallbackDate = getBusinessDateIST(Date.now());
+            const updated: CustomerRecord = {
+              ...cust,
+              businessDate: fallbackDate,
+            };
+            store.put(updated);
+            updatedCount++;
+            if (samples.length < 10) {
+              samples.push({
+                id: cust.id,
+                sourceDate,
+                before: cust.businessDate,
+                after: fallbackDate,
+              });
+            }
+          }
+          continue;
+        }
+
+        const correctedBusinessDate = getBusinessDateIST(parsedMs);
+        const shouldUpdate = needsOneTimeCorrection
+          ? cust.businessDate !== correctedBusinessDate
+          : !cust.businessDate;
+
+        if (shouldUpdate) {
+          const updated: CustomerRecord = {
+            ...cust,
+            businessDate: correctedBusinessDate,
+          };
+          store.put(updated);
+          updatedCount++;
+          if (samples.length < 10) {
+            samples.push({
+              id: cust.id,
+              sourceDate,
+              before: cust.businessDate,
+              after: correctedBusinessDate,
+            });
+          }
+        }
+      }
+
+      if (needsOneTimeCorrection && metaStore) {
+        metaStore.put(true, BUSINESS_DATE_V2_META_KEY);
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('Business date backfill transaction aborted.'));
+      });
+
+      if (needsOneTimeCorrection) {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(BUSINESS_DATE_V2_STORAGE_KEY, '1');
+          }
+        } catch {
+          // Ignore storage access restrictions; meta store marker is already committed
+        }
+      }
+
+      if (updatedCount > 0) {
+        emitCustomersChanged();
+      }
+
+      return {
+        updatedCount,
+        recomputedAll: needsOneTimeCorrection,
+        samples,
+      };
+    } catch (err) {
+      console.error('Failed to backfill customer business dates:', err);
+      return emptyResult;
+    }
   });
 }
 
@@ -649,11 +1140,35 @@ export async function deleteCustomerAuthorized(
     const db = await openDB();
     if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) return;
 
-    const tx = db.transaction([STORE_CUSTOMERS, STORE_CUSTOMER_ACTIVITY], 'readwrite');
+    const hasVisits = db.objectStoreNames.contains(STORE_VISITS);
+    const storeNames = hasVisits
+      ? [STORE_CUSTOMERS, STORE_VISITS, STORE_CUSTOMER_ACTIVITY]
+      : [STORE_CUSTOMERS, STORE_CUSTOMER_ACTIVITY];
+    const tx = db.transaction(storeNames, 'readwrite');
     const customersStore = tx.objectStore(STORE_CUSTOMERS);
+    const visitsStore = hasVisits ? tx.objectStore(STORE_VISITS) : null;
     const activityStore = tx.objectStore(STORE_CUSTOMER_ACTIVITY);
 
+    const existing = await new Promise<CustomerRecord | undefined>((resolve) => {
+      const getReq = customersStore.get(customerId);
+      getReq.onsuccess = () => resolve(getReq.result as CustomerRecord | undefined);
+      getReq.onerror = () => resolve(undefined);
+    });
+
     customersStore.delete(customerId);
+
+    if (visitsStore && existing?.normalizedMobile && visitsStore.indexNames.contains('normalized_mobile')) {
+      const vIdx = visitsStore.index('normalized_mobile');
+      const vReq = vIdx.getAll(existing.normalizedMobile);
+      vReq.onsuccess = () => {
+        const visits = (vReq.result || []) as CustomerVisitRecord[];
+        for (const v of visits) {
+          if (v.customer_id === customerId || v.normalized_mobile === existing.normalizedMobile) {
+            visitsStore.delete(v.visit_id);
+          }
+        }
+      };
+    }
 
     if (activityStore.indexNames.contains('customerId')) {
       const idx = activityStore.index('customerId');

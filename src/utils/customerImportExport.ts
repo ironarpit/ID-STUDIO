@@ -9,6 +9,7 @@ import {
   CustomerImportResult,
   CustomerRecord,
   CustomerStatus,
+  CustomerVisitRecord,
   WhatsAppChannelStatus,
   WhatsAppConsentStatus,
   WhatsAppGroupStatus,
@@ -16,23 +17,26 @@ import {
 import {
   emitCustomersChanged,
   getAllCustomers,
+  getAllVisits,
+  migrateCustomersToVisitsDB,
   normalizeCustomerMobile,
   registerCustomer,
   updateCustomerAuthorized,
 } from './customerStorage';
 import { isAndroidNative } from './platform';
 
-export const CUSTOMER_EXPORT_FORMAT_ID = 'id-studio-customers-export';
-export const CUSTOMER_EXPORT_FORMAT_VERSION = 1;
+const CUSTOMER_EXPORT_FORMAT_ID = 'id-studio-customers-export';
 
-export interface CustomerJsonExportPayload {
-  format: typeof CUSTOMER_EXPORT_FORMAT_ID;
-  formatVersion: typeof CUSTOMER_EXPORT_FORMAT_VERSION;
-  app: 'ID STUDIO Customer IQ';
-  exportedAt: string;
-  totalCustomers: number;
-  customers: CustomerRecord[];
-}
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const BROWSER_REVOKE_DELAY_MS = 2000;
+
+export const CUSTOMER_EXPORT_CSV_COLUMNS = [
+  'name',
+  'mobile_number',
+  'entry_time_ist',
+  'business_date',
+  'visit_count',
+] as const;
 
 export interface CustomerExportDeliveryResult {
   fileName: string;
@@ -41,72 +45,124 @@ export interface CustomerExportDeliveryResult {
   message: string;
 }
 
-function formatDateTag(date: Date = new Date()): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  const hh = String(date.getHours()).padStart(2, '0');
-  const min = String(date.getMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}_${hh}-${min}`;
+export interface VisitCsvBuildResult {
+  content: string;
+  rowsWritten: number;
+  filteredCount: number;
 }
 
-export function buildCustomerExportJson(customers: CustomerRecord[]): string {
-  const sorted = [...customers].sort(
-    (a, b) =>
-      new Date(a.registrationDate || a.createdAt).getTime() -
-      new Date(b.registrationDate || b.createdAt).getTime()
-  );
-  const payload: CustomerJsonExportPayload = {
-    format: CUSTOMER_EXPORT_FORMAT_ID,
-    formatVersion: CUSTOMER_EXPORT_FORMAT_VERSION,
-    app: 'ID STUDIO Customer IQ',
-    exportedAt: new Date().toISOString(),
-    totalCustomers: sorted.length,
-    customers: sorted,
-  };
-  return JSON.stringify(payload, null, 2);
+function formatExportDateYmdIST(date: Date = new Date()): string {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  const yyyy = ist.getUTCFullYear();
+  const mm = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(ist.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
-export function buildCustomerExportCsv(customers: CustomerRecord[]): string {
-  const sorted = [...customers].sort(
-    (a, b) =>
-      new Date(a.registrationDate || a.createdAt).getTime() -
-      new Date(b.registrationDate || b.createdAt).getTime()
-  );
-  const rows = sorted.map((c) => ({
-    customer_id: c.id,
-    name: c.name,
-    mobile_number: c.displayMobile || c.mobileRaw || c.normalizedMobile,
-    normalized_mobile: c.normalizedMobile,
-    status: c.status,
-    registration_date: c.registrationDate,
-    registration_source: c.registrationSource,
-    whatsapp_consent: c.whatsappConsent,
-    consent_date: c.consentDate || '',
-    consent_source: c.consentSource || '',
-    whatsapp_channel_status: c.whatsappChannelStatus,
-    whatsapp_group_status: c.whatsappGroupStatus,
-    notes: c.notes || '',
-  }));
+export function formatEntryTimeIST(timestampOrDate: string | Date): string {
+  if (!timestampOrDate) return '';
+  const d = timestampOrDate instanceof Date ? timestampOrDate : new Date(timestampOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const ist = new Date(d.getTime() + IST_OFFSET_MS);
+  const dd = String(ist.getUTCDate()).padStart(2, '0');
+  const mm = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = ist.getUTCFullYear();
+  const hh = String(ist.getUTCHours()).padStart(2, '0');
+  const min = String(ist.getUTCMinutes()).padStart(2, '0');
+  return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
+}
 
-  const csvBody = Papa.unparse(rows, {
-    columns: [
-      'customer_id',
-      'name',
-      'mobile_number',
-      'normalized_mobile',
-      'status',
-      'registration_date',
-      'registration_source',
-      'whatsapp_consent',
-      'consent_date',
-      'consent_source',
-      'whatsapp_channel_status',
-      'whatsapp_group_status',
-      'notes',
-    ],
+export function formatFallbackDisplayMobile(normalizedMobile: string): string {
+  const clean = (normalizedMobile || '').trim();
+  if (/^[6-9]\d{9}$/.test(clean)) {
+    return `+91 ${clean.slice(0, 5)} ${clean.slice(5)}`;
+  }
+  return clean;
+}
+
+export function buildCustomerExportFileName(
+  selectedBusinessDate?: string,
+  exportedAt: Date = new Date()
+): string {
+  const cleanDate = (selectedBusinessDate || '').trim();
+  const scope = cleanDate && cleanDate !== 'all' ? cleanDate : 'all';
+  return `customers_${scope}_${formatExportDateYmdIST(exportedAt)}.csv`;
+}
+
+export function filterVisitsForExport(
+  visits: CustomerVisitRecord[],
+  selectedBusinessDate?: string
+): CustomerVisitRecord[] {
+  const cleanDate = (selectedBusinessDate || '').trim();
+  if (!cleanDate || cleanDate === 'all') {
+    return [...visits];
+  }
+  return visits.filter((v) => (v.businessDate || '').trim() === cleanDate);
+}
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const str = value === null || value === undefined ? '' : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Builds the UTF-8 BOM CSV for Connect IQ visits with exact columns:
+ * name, mobile_number, entry_time_ist, business_date, visit_count.
+ * - Uses each visit's stored name and stored businessDate (never recomputes businessDate).
+ * - visit_count is the customer's total visit count across ALL dates in allVisits, counted at export time.
+ * - Sorted chronologically ascending by registrationDate (identical to entry_time_ist ascending in fixed UTC+05:30).
+ */
+export function buildVisitExportCsv(
+  allVisits: CustomerVisitRecord[],
+  customers: CustomerRecord[],
+  selectedBusinessDate?: string
+): VisitCsvBuildResult {
+  const mobileDisplayByKey = new Map<string, string>();
+  for (const c of customers) {
+    const display = c.displayMobile || c.mobileRaw || c.normalizedMobile;
+    if (c.id) mobileDisplayByKey.set(`id:${c.id}`, display);
+    if (c.normalizedMobile) mobileDisplayByKey.set(`mob:${c.normalizedMobile}`, display);
+  }
+
+  const visitCountsByKey = new Map<string, number>();
+  for (const v of allVisits) {
+    const key = v.normalized_mobile || v.customer_id;
+    visitCountsByKey.set(key, (visitCountsByKey.get(key) || 0) + 1);
+  }
+
+  const filtered = filterVisitsForExport(allVisits, selectedBusinessDate);
+  const sorted = filtered.sort(
+    (a, b) =>
+      (new Date(a.registrationDate || a.createdAt).getTime() || 0) -
+      (new Date(b.registrationDate || b.createdAt).getTime() || 0)
+  );
+
+  const headerLine = CUSTOMER_EXPORT_CSV_COLUMNS.join(',');
+  const dataLines = sorted.map((v) => {
+    const displayMobile =
+      mobileDisplayByKey.get(`id:${v.customer_id}`) ||
+      mobileDisplayByKey.get(`mob:${v.normalized_mobile}`) ||
+      formatFallbackDisplayMobile(v.normalized_mobile);
+    const countKey = v.normalized_mobile || v.customer_id;
+    const totalVisits = visitCountsByKey.get(countKey) || 1;
+    return [
+      escapeCsvCell(v.name),
+      escapeCsvCell(displayMobile),
+      escapeCsvCell(formatEntryTimeIST(v.registrationDate || v.createdAt)),
+      escapeCsvCell(v.businessDate || ''),
+      escapeCsvCell(totalVisits),
+    ].join(',');
   });
-  return '\uFEFF' + csvBody;
+
+  const csvBody = [headerLine, ...dataLines].join('\r\n');
+  return {
+    content: '\uFEFF' + csvBody,
+    rowsWritten: dataLines.length,
+    filteredCount: filtered.length,
+  };
 }
 
 function stringToBase64Utf8(str: string): string {
@@ -118,20 +174,65 @@ function stringToBase64Utf8(str: string): string {
   return btoa(binary);
 }
 
+function formatExportMessage(params: {
+  rowsWritten: number;
+  isAllScope: boolean;
+  cleanScope: string;
+  fileName: string;
+  delivery: 'browser' | 'android-share-docs' | 'android-share' | 'android-docs';
+}): string {
+  const { rowsWritten, isAllScope, cleanScope, fileName, delivery } = params;
+  const emptyPrefix = isAllScope
+    ? 'No visits found.'
+    : `No visits found for ${cleanScope}.`;
+  const countLabel = `${rowsWritten} ${rowsWritten === 1 ? 'visit' : 'visits'}`;
+
+  if (delivery === 'android-share-docs') {
+    return rowsWritten === 0
+      ? `${emptyPrefix} Exported header-only file to Documents/ID_STUDIO_Customers/${fileName} (0 rows) and opened share sheet.`
+      : `Exported ${countLabel} to Documents/ID_STUDIO_Customers/${fileName} and opened share sheet.`;
+  }
+  if (delivery === 'android-share') {
+    return rowsWritten === 0
+      ? `${emptyPrefix} Exported header-only file ${fileName} (0 rows) via Android share sheet.`
+      : `Exported ${countLabel} (${fileName}) via Android share sheet.`;
+  }
+  if (delivery === 'android-docs') {
+    return rowsWritten === 0
+      ? `${emptyPrefix} Exported header-only file to Documents/ID_STUDIO_Customers/${fileName} (0 rows).`
+      : `Exported ${countLabel} to Documents/ID_STUDIO_Customers/${fileName}.`;
+  }
+  return rowsWritten === 0
+    ? `${emptyPrefix} Downloaded header-only file ${fileName} (0 rows).`
+    : `Downloaded ${fileName} (${countLabel}).`;
+}
+
 export async function exportCustomersFile(
-  format: 'json' | 'csv',
-  customers?: CustomerRecord[]
+  selectedBusinessDate?: string
 ): Promise<CustomerExportDeliveryResult> {
-  const list = customers ?? (await getAllCustomers());
-  const dateTag = formatDateTag();
-  const fileName =
-    format === 'json'
-      ? `ID_STUDIO_Customers_${dateTag}.json`
-      : `ID_STUDIO_Customers_${dateTag}.csv`;
-  const content =
-    format === 'json' ? buildCustomerExportJson(list) : buildCustomerExportCsv(list);
-  const mimeType =
-    format === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8';
+  const cleanScope = (selectedBusinessDate || '').trim();
+  const isAllScope = !cleanScope || cleanScope === 'all';
+
+  await migrateCustomersToVisitsDB();
+  const [allVisits, allCustomers] = await Promise.all([getAllVisits(), getAllCustomers()]);
+  const fileName = buildCustomerExportFileName(selectedBusinessDate);
+  const { content, rowsWritten, filteredCount } = buildVisitExportCsv(
+    allVisits,
+    allCustomers,
+    selectedBusinessDate
+  );
+  const mimeType = 'text/csv;charset=utf-8';
+  const countLabel = `${rowsWritten} ${rowsWritten === 1 ? 'visit' : 'visits'}`;
+
+  console.info('[Connect IQ Export]', {
+    scope: isAllScope ? 'all' : cleanScope,
+    totalRecordsFromIndexedDB: allVisits.length,
+    totalCustomersFromIndexedDB: allCustomers.length,
+    recordsAfterFiltering: filteredCount,
+    rowsWritten,
+    contentLength: content.length,
+    fileName,
+  });
 
   if (isAndroidNative()) {
     const base64Data = stringToBase64Utf8(content);
@@ -162,25 +263,35 @@ export async function exportCustomersFile(
     try {
       await Share.share({
         title: fileName,
-        text: `BSM Connect IQ Export (${list.length} customers)`,
+        text: `BSM Connect IQ Export (${countLabel})`,
         url: cacheWrite.uri,
-        dialogTitle: `Share ${format.toUpperCase()} Customer Export`,
+        dialogTitle: 'Share CSV Customer Export',
       });
       return {
         fileName,
-        totalExported: list.length,
+        totalExported: rowsWritten,
         deliveryMethod: 'android-documents-share',
-        message: savedToDocuments
-          ? `Exported ${list.length} customers to Documents/ID_STUDIO_Customers/${fileName} and opened share sheet.`
-          : `Exported ${list.length} customers (${fileName}) via Android share sheet.`,
+        message: formatExportMessage({
+          rowsWritten,
+          isAllScope,
+          cleanScope,
+          fileName,
+          delivery: savedToDocuments ? 'android-share-docs' : 'android-share',
+        }),
       };
     } catch (shareErr) {
       if (savedToDocuments) {
         return {
           fileName,
-          totalExported: list.length,
+          totalExported: rowsWritten,
           deliveryMethod: 'android-documents',
-          message: `Exported ${list.length} customers to Documents/ID_STUDIO_Customers/${fileName}.`,
+          message: formatExportMessage({
+            rowsWritten,
+            isAllScope,
+            cleanScope,
+            fileName,
+            delivery: 'android-docs',
+          }),
         };
       }
       throw shareErr;
@@ -192,16 +303,27 @@ export async function exportCustomersFile(
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    if (a.parentNode) {
+      a.parentNode.removeChild(a);
+    }
+    URL.revokeObjectURL(url);
+  }, BROWSER_REVOKE_DELAY_MS);
 
   return {
     fileName,
-    totalExported: list.length,
+    totalExported: rowsWritten,
     deliveryMethod: 'browser-download',
-    message: `Downloaded ${fileName} (${list.length} customer records).`,
+    message: formatExportMessage({
+      rowsWritten,
+      isAllScope,
+      cleanScope,
+      fileName,
+      delivery: 'browser',
+    }),
   };
 }
 

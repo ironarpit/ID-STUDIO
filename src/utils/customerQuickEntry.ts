@@ -1,13 +1,16 @@
 import {
   CustomerRecord,
+  CustomerVisitRecord,
+  RegisterCustomerWithVisitResult,
   WhatsAppConsentStatus,
 } from '../types';
+import { getBusinessDateIST } from './businessDay';
 import {
-  DuplicateCustomerError,
   MobileNormalizationResult,
   findCustomerByMobile,
+  getVisitsByMobile,
   normalizeCustomerMobile,
-  registerCustomer,
+  registerCustomerVisit,
   updateCustomerAuthorized,
 } from './customerStorage';
 
@@ -24,6 +27,9 @@ export interface QuickEntryLookupResult {
   validMobile: boolean;
   normalization: MobileNormalizationResult;
   existingCustomer: CustomerRecord | null;
+  todayVisit: CustomerVisitRecord | null;
+  totalVisits: number;
+  todayBusinessDate: string;
   error?: string;
 }
 
@@ -159,33 +165,69 @@ export function resolveConsentControlKeyAction(
 export async function lookupQuickEntryMobile(
   mobileInput: string
 ): Promise<QuickEntryLookupResult> {
+  const todayBusinessDate = getBusinessDateIST(new Date());
   const normalization = validateQuickEntryMobile(mobileInput);
   if (!normalization.isValid) {
     return {
       validMobile: false,
       normalization,
       existingCustomer: null,
+      todayVisit: null,
+      totalVisits: 0,
+      todayBusinessDate,
       error: normalization.error || 'Enter a valid 10-digit Indian mobile number.',
     };
   }
 
   const { customer } = await findCustomerByMobile(normalization.normalizedMobile);
+  if (!customer) {
+    return {
+      validMobile: true,
+      normalization,
+      existingCustomer: null,
+      todayVisit: null,
+      totalVisits: 0,
+      todayBusinessDate,
+    };
+  }
+
+  const visits = await getVisitsByMobile(customer.normalizedMobile);
+  const todayVisit =
+    visits.find((v) => (v.businessDate || '').trim() === todayBusinessDate) || null;
   return {
     validMobile: true,
     normalization,
     existingCustomer: customer,
+    todayVisit,
+    totalVisits: visits.length,
+    todayBusinessDate,
   };
 }
 
 /**
- * Registers a brand new customer from Quick Entry Mode using existing Customer IQ storage.
- * Enforces explicit consent ('yes' | 'no') and duplicate mobile protection.
+ * Registers a customer from Quick Entry Mode using Customer IQ visit-log storage.
+ * Enforces explicit consent ('yes' | 'no').
  */
 export async function submitQuickEntryNewCustomer(params: {
   mobileInput: string;
   customerName: string;
   whatsappConsent: ConsentOption | null;
+  registrationDate?: string;
 }): Promise<CustomerRecord> {
+  const result = await submitQuickEntryCustomerVisit(params);
+  return result.customer;
+}
+
+/**
+ * Registers a customer or repeat visit and returns the full visit outcome
+ * ('created_customer' | 'added_visit' | 'already_registered_today').
+ */
+export async function submitQuickEntryCustomerVisit(params: {
+  mobileInput: string;
+  customerName: string;
+  whatsappConsent: ConsentOption | null;
+  registrationDate?: string;
+}): Promise<RegisterCustomerWithVisitResult> {
   const norm = validateQuickEntryMobile(params.mobileInput);
   if (!norm.isValid) {
     throw new Error(norm.error || 'Enter a valid 10-digit Indian mobile number.');
@@ -200,22 +242,44 @@ export async function submitQuickEntryNewCustomer(params: {
     throw new Error('Explicit WhatsApp marketing consent (YES or NO) is required.');
   }
 
-  try {
-    return await registerCustomer({
-      name: nameValidation.cleanedName,
-      mobile: norm.normalizedMobile,
-      registrationSource: 'quick_entry_counter',
-      whatsappConsent: params.whatsappConsent,
-      consentSource: 'quick_entry_counter',
-      whatsappChannelStatus: 'unknown',
-      whatsappGroupStatus: 'unknown',
-    });
-  } catch (err) {
-    if (err instanceof DuplicateCustomerError) {
-      throw err;
-    }
-    throw err;
+  return await registerCustomerVisit({
+    name: nameValidation.cleanedName,
+    mobile: norm.normalizedMobile,
+    registrationDate: params.registrationDate,
+    registrationSource: 'quick_entry_counter',
+    whatsappConsent: params.whatsappConsent,
+    consentSource: 'quick_entry_counter',
+    whatsappChannelStatus: 'unknown',
+    whatsappGroupStatus: 'unknown',
+  });
+}
+
+/**
+ * Logs a repeat visit for an existing customer without altering WhatsApp consent.
+ * Same-day repeats return status 'already_registered_today' and message 'already registered today'.
+ */
+export async function submitQuickEntryRepeatVisit(params: {
+  existingCustomer: CustomerRecord;
+  customerName: string;
+  registrationDate?: string;
+}): Promise<RegisterCustomerWithVisitResult> {
+  if (!params.existingCustomer?.id) {
+    throw new Error('Existing customer record is required.');
   }
+
+  const nameValidation = validateQuickEntryName(params.customerName);
+  if (!nameValidation.valid) {
+    throw new Error(nameValidation.error || 'Enter a valid customer name.');
+  }
+
+  return await registerCustomerVisit({
+    name: nameValidation.cleanedName,
+    mobile: params.existingCustomer.normalizedMobile,
+    registrationDate: params.registrationDate,
+    registrationSource: 'quick_entry_counter',
+    whatsappConsent: params.existingCustomer.whatsappConsent,
+    consentSource: params.existingCustomer.consentSource,
+  });
 }
 
 /**

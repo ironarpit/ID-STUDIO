@@ -210,7 +210,14 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
     };
   }, [client, config.targetPlatform, runSilentBackgroundRefresh]);
 
+  useEffect(() => {
+    if (snapshot.screen === 'google_signin') {
+      console.info('[CentralControl] Google Login screen displayed');
+    }
+  }, [snapshot.screen]);
+
   const handleGoogleSignIn = useCallback(async () => {
+    console.info('[CentralControl] Login button clicked');
     interactiveSignInInFlightRef.current = true;
     setBusy(true);
     setActionError(null);
@@ -220,6 +227,7 @@ const CentralControlActiveGate: React.FC<CentralControlActiveGateProps> = ({
         setSnapshot(result);
       }
     } catch (err) {
+      console.error('[CentralControl] Authentication failed:', err);
       if (mountedRef.current) {
         setActionError(
           err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.'

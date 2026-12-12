@@ -9,14 +9,14 @@ import {
   closeCachedDBConnection,
 } from '../src/utils/indexedDB';
 import {
-  DuplicateCustomerError,
   getAllCustomers,
+  getAllVisits,
   getCustomerActivityHistory,
+  getVisitsByMobile,
   registerCustomer,
 } from '../src/utils/customerStorage';
 import {
-  buildCustomerExportCsv,
-  buildCustomerExportJson,
+  buildVisitExportCsv,
   executeCustomerImport,
   parseCustomerImportContent,
   previewCustomerImport,
@@ -27,7 +27,9 @@ import {
   isCustomerConsentUnknown,
   lookupQuickEntryMobile,
   resolveConsentControlKeyAction,
+  submitQuickEntryCustomerVisit,
   submitQuickEntryNewCustomer,
+  submitQuickEntryRepeatVisit,
   validateQuickEntryMobile,
   validateQuickEntryName,
 } from '../src/utils/customerQuickEntry';
@@ -66,7 +68,7 @@ test('Quick Entry Step 1 & 2: mobile validation and immediate duplicate lookup a
   installFreshFakeIndexedDb();
 
   assert.equal(DB_NAME, 'BSMIQOfflineOnlyDB_v1');
-  assert.equal(DB_VERSION, 18);
+  assert.equal(DB_VERSION, 19);
 
   const invalid = await lookupQuickEntryMobile('12345');
   assert.equal(invalid.validMobile, false);
@@ -188,25 +190,37 @@ test('Quick Entry Step 5: registers new customers with explicit YES or NO consen
     /Explicit WhatsApp marketing consent/
   );
 
-  // Rapid duplicate submit blocked cleanly by DuplicateCustomerError
-  const concurrent = await Promise.allSettled([
-    submitQuickEntryNewCustomer({
+  // Same-day rapid repeat submits fulfill cleanly as "already registered today" without adding duplicate customer or visit
+  const concurrent = await Promise.all([
+    submitQuickEntryCustomerVisit({
       mobileInput: '9825011111',
       customerName: 'Duplicate Kiran',
       whatsappConsent: 'no',
     }),
-    submitQuickEntryNewCustomer({
+    submitQuickEntryCustomerVisit({
       mobileInput: '+91 98250 11111',
       customerName: 'Duplicate Kiran 2',
       whatsappConsent: 'yes',
     }),
   ]);
-  assert.equal(concurrent[0].status, 'rejected');
-  assert.equal(concurrent[1].status, 'rejected');
-  assert.ok(concurrent[0].reason instanceof DuplicateCustomerError);
+  assert.equal(concurrent[0].status, 'already_registered_today');
+  assert.equal(concurrent[0].message, 'already registered today');
+  assert.equal(concurrent[1].status, 'already_registered_today');
+  assert.equal(concurrent[1].message, 'already registered today');
 
   const all = await getAllCustomers();
   assert.equal(all.length, 2);
+  assert.equal((await getVisitsByMobile('9825011111')).length, 1);
+
+  // Repeat submit on a different business date adds a new visit row without duplicating the customer profile
+  const nextDayVisit = await submitQuickEntryRepeatVisit({
+    existingCustomer: custYes,
+    customerName: 'Kiranbhai Shah',
+    registrationDate: '2026-12-20T07:00:00.000Z',
+  });
+  assert.equal(nextDayVisit.status, 'added_visit');
+  assert.equal((await getAllCustomers()).length, 2);
+  assert.equal((await getVisitsByMobile('9825011111')).length, 2);
 });
 
 test('Existing customer workflow preserves YES/NO consent and allows recording explicit consent ONLY when UNKNOWN', async () => {
@@ -274,12 +288,15 @@ test('Quick Entry remains compatible with CSV/JSON import-export and preserves e
     whatsappConsent: 'unknown',
   });
 
-  const json = buildCustomerExportJson([saved, importedUnknown]);
-  const csv = buildCustomerExportCsv([saved, importedUnknown]);
+  const jsonFixture = JSON.stringify({
+    format: 'id-studio-customers-export',
+    customers: [saved, importedUnknown],
+  });
+  const csv = buildVisitExportCsv(await getAllVisits(), [saved, importedUnknown]).content;
 
-  // Import into a fresh DB verifies full roundtrip preserving yes + unknown
+  // Import into a fresh DB verifies JSON import still preserves yes + unknown
   installFreshFakeIndexedDb();
-  const parsedJson = parseCustomerImportContent(json, 'customers.json');
+  const parsedJson = parseCustomerImportContent(jsonFixture, 'customers.json');
   const preview = previewCustomerImport(parsedJson, [], 'customers.json');
   assert.equal(preview.newCustomersCount, 2);
   await executeCustomerImport(preview);
@@ -290,11 +307,10 @@ test('Quick Entry remains compatible with CSV/JSON import-export and preserves e
   assert.equal(josh?.whatsappConsent, 'yes');
   assert.equal(unk?.whatsappConsent, 'unknown');
 
-  // Verify CSV parse also preserves unknown & yes
+  // Verify 5-column visit CSV export has UTF-8 BOM and parses cleanly on import
+  assert.equal(csv.startsWith('\uFEFFname,mobile_number,entry_time_ist,business_date,visit_count'), true);
   const parsedCsv = parseCustomerImportContent(csv, 'customers.csv');
-  const csvPreview = previewCustomerImport(parsedCsv, [], 'customers.csv');
-  assert.equal(csvPreview.items.find((r) => r.candidate?.normalizedMobile === '9879012346')?.candidate?.whatsappConsent, 'unknown');
-  assert.equal(csvPreview.items.find((r) => r.candidate?.normalizedMobile === '9879012345')?.candidate?.whatsappConsent, 'yes');
+  assert.equal(parsedCsv.records.length, 2);
 });
 
 test('Recent registrations sorting shows latest registered customers first', async () => {
@@ -359,8 +375,8 @@ test('Home Dashboard 2x2 grid and CONNECT IQ branding preserve internal module r
   const headerSource = fs.readFileSync(path.join(process.cwd(), 'src/components/Header.tsx'), 'utf8');
   const breadcrumbsSource = fs.readFileSync(path.join(process.cwd(), 'src/components/Breadcrumbs.tsx'), 'utf8');
   const sidebarSource = fs.readFileSync(path.join(process.cwd(), 'src/components/Sidebar.tsx'), 'utf8');
-  const dashboardSource = fs.readFileSync(
-    path.join(process.cwd(), 'src/components/customerIq/CustomerIQDashboard.tsx'),
+  const databaseSource = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/customerIq/CustomerDatabaseView.tsx'),
     'utf8'
   );
   const quickEntrySource = fs.readFileSync(
@@ -393,12 +409,21 @@ test('Home Dashboard 2x2 grid and CONNECT IQ branding preserve internal module r
   assert.equal(homeSource.includes('CUSTOMER IQ'), false);
   assert.equal(homeSource.includes('Open Customer IQ'), false);
 
-  // Visible branding renamed across Navigation, Header, Dashboard & Quick Entry
+  // Visible branding and simplified 3-area Connect IQ navigation
   assert.ok(headerSource.includes("'Connect IQ'"));
   assert.ok(breadcrumbsSource.includes("'Connect IQ'"));
-  assert.ok(breadcrumbsSource.includes('Connect IQ Dashboard'));
+  assert.ok(breadcrumbsSource.includes("customer_quick_entry: 'Quick Entry'"));
+  assert.ok(breadcrumbsSource.includes("customer_list: 'All Customers'"));
+  assert.ok(breadcrumbsSource.includes("customer_campaigns: 'Campaigns'"));
+  assert.equal(breadcrumbsSource.includes('customer_dashboard'), false);
+  assert.equal(breadcrumbsSource.includes('customer_register'), false);
+  assert.equal(breadcrumbsSource.includes('customer_import_export'), false);
   assert.ok(sidebarSource.includes("groupName: 'CONNECT IQ'"));
-  assert.ok(dashboardSource.includes('CONNECT IQ'));
+  assert.equal(sidebarSource.includes('customer_dashboard'), false);
+  assert.equal(sidebarSource.includes('customer_register'), false);
+  assert.equal(sidebarSource.includes('customer_import_export'), false);
+  assert.ok(databaseSource.includes('exportCustomersFile'));
+  assert.ok(databaseSource.includes('executeCustomerImport'));
   assert.ok(quickEntrySource.includes('Connect IQ Quick Entry'));
 });
 

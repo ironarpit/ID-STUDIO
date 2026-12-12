@@ -119,11 +119,8 @@ export type AnalyticsViewType =
   | 'focus_flagged_issues'
   | 'focus_history'
   | 'stock_variations'
-  | 'customer_dashboard'
   | 'customer_quick_entry'
-  | 'customer_register'
   | 'customer_list'
-  | 'customer_import_export'
   | 'customer_campaigns';
 
 export interface ColumnMapping {
@@ -1059,6 +1056,7 @@ export interface CustomerRecord {
   displayMobile: string;    // Formatted '+91 XXXXX XXXXX'
   status: CustomerStatus;
   registrationDate: string; // ISO datetime string (immutable once registered)
+  businessDate: string;     // Business date YYYY-MM-DD based on IST 12:00 PM cutoff
   registrationSource: string;
   whatsappConsent: WhatsAppConsentStatus;
   consentDate: string | null;
@@ -1070,8 +1068,26 @@ export interface CustomerRecord {
   updatedAt: string;
 }
 
+export interface CustomerVisitRecord {
+  visit_id: string;
+  customer_id: string;
+  normalized_mobile: string;
+  name: string;             // Name as entered on that specific visit
+  registrationDate: string; // UTC ISO datetime string
+  businessDate: string;     // YYYY-MM-DD computed once at save time via getBusinessDateIST
+  createdAt: string;        // UTC ISO datetime string
+}
+
+export interface RegisterCustomerWithVisitResult {
+  customer: CustomerRecord;
+  visit: CustomerVisitRecord;
+  status: 'created_customer' | 'added_visit' | 'already_registered_today';
+  message: string;
+}
+
 export type CustomerActivityAction =
   | 'registered'
+  | 'repeat_visit'
   | 'edited'
   | 'consent_updated'
   | 'whatsapp_status_updated'

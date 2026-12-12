@@ -72,17 +72,14 @@ import { FocusFlaggedIssuesView } from './components/focus/FocusFlaggedIssuesVie
 import { FocusHistoryView } from './components/focus/FocusHistoryView';
 import { FocusUploadModal } from './components/focus/FocusUploadModal';
 import { evaluateFocusProductsWithLiveStock, evaluateFocusOfferProducts } from './utils/focusMatcher';
-import { CustomerIQDashboard } from './components/customerIq/CustomerIQDashboard';
 import { CustomerQuickEntryView } from './components/customerIq/CustomerQuickEntryView';
-import { CustomerRegistrationView } from './components/customerIq/CustomerRegistrationView';
 import { CustomerDatabaseView } from './components/customerIq/CustomerDatabaseView';
-import { CustomerImportExportView } from './components/customerIq/CustomerImportExportView';
 import { WhatsAppCampaignManagerView } from './components/customerIq/WhatsAppCampaignManagerView';
 
-import { Product, StockReportMeta, ScanHistoryItem, AnalyticsViewType, AppMode, ComputedProductAnalytics, AuditSession, AuditProductResult, AuditType, UploadProgressData, FocusMaster, FocusType, CustomerRecord, WhatsAppCampaignRecord } from './types';
+import { Product, StockReportMeta, ScanHistoryItem, AnalyticsViewType, AppMode, ComputedProductAnalytics, AuditSession, AuditProductResult, AuditType, UploadProgressData, FocusMaster, FocusType, CustomerRecord, CustomerVisitRecord, WhatsAppCampaignRecord } from './types';
 import { createSession } from './utils/auditStorage';
 import { loadAllFocusMasters, saveFocusMaster, setActiveFocusMaster, deleteFocusMaster } from './utils/focusStorage';
-import { CUSTOMERS_CHANGED_EVENT, computeCustomerDashboardStats, getAllCustomers } from './utils/customerStorage';
+import { CUSTOMERS_CHANGED_EVENT, computeCustomerDashboardStats, getAllCustomers, getAllVisits, backfillCustomerBusinessDatesDB, migrateCustomersToVisitsDB } from './utils/customerStorage';
 import { CAMPAIGNS_CHANGED_EVENT, getAllCampaigns } from './utils/whatsappCampaigns';
 import { playSuccessBeep, playErrorBeep, playWarningBeep, triggerVibration } from './utils/audio';
 import { cleanBarcode } from './utils/fileParser';
@@ -265,8 +262,8 @@ export default function App() {
 
   // Customer IQ State & Synchronization
   const [customersList, setCustomersList] = useState<CustomerRecord[]>([]);
+  const [visitsList, setVisitsList] = useState<CustomerVisitRecord[]>([]);
   const [campaignsList, setCampaignsList] = useState<WhatsAppCampaignRecord[]>([]);
-  const [customerSearchSeed, setCustomerSearchSeed] = useState<string>('');
 
   const customerStats = useMemo(() => {
     return computeCustomerDashboardStats(customersList);
@@ -278,8 +275,9 @@ export default function App() {
 
   const loadCustomersData = async () => {
     try {
-      const list = await getAllCustomers();
+      const [list, visits] = await Promise.all([getAllCustomers(), getAllVisits()]);
       setCustomersList(list);
+      setVisitsList(visits);
     } catch (e) {
       console.warn('Error loading customers:', e);
     }
@@ -295,7 +293,11 @@ export default function App() {
   };
 
   useEffect(() => {
-    loadCustomersData();
+    void backfillCustomerBusinessDatesDB()
+      .then(() => migrateCustomersToVisitsDB())
+      .finally(() => {
+        loadCustomersData();
+      });
     loadCampaignsData();
     const handleCustomersChanged = () => {
       loadCustomersData();
@@ -580,10 +582,7 @@ export default function App() {
 
   const isCustomerViewType = (view: AnalyticsViewType) =>
     view === 'customer_quick_entry' ||
-    view === 'customer_dashboard' ||
-    view === 'customer_register' ||
     view === 'customer_list' ||
-    view === 'customer_import_export' ||
     view === 'customer_campaigns';
 
   const handleNavigateView = (newView: AnalyticsViewType, replace: boolean = false) => {
@@ -619,10 +618,6 @@ export default function App() {
       newView === 'non_core_focus_check'
     ) {
       setFocusScope('non_core');
-    }
-
-    if (newView !== 'customer_list') {
-      setCustomerSearchSeed('');
     }
 
     setCurrentView(newView);
@@ -2713,36 +2708,46 @@ export default function App() {
               />
             )}
 
-            {/* Customer IQ Views */}
+            {/* Connect IQ Compact 3-Item Switcher for Small/Counter Screens (desktop uses the 3-item Sidebar) */}
+            {isCustomerViewType(currentView) && (
+              <nav
+                aria-label="Connect IQ navigation"
+                className={`lg:hidden grid grid-cols-3 gap-1.5 p-1 rounded-xl border mb-3 ${
+                  isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
+                }`}
+              >
+                {(
+                  [
+                    { id: 'customer_quick_entry', label: 'Quick Entry' },
+                    { id: 'customer_list', label: 'All Customers' },
+                    { id: 'customer_campaigns', label: 'Campaigns' },
+                  ] as const
+                ).map((tab) => {
+                  const isActive = currentView === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleNavigateView(tab.id)}
+                      className={`min-h-[40px] px-2 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                        isActive
+                          ? 'bg-violet-600 text-white'
+                          : isDarkMode
+                          ? 'text-slate-200 hover:bg-slate-800'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+
+            {/* Connect IQ Views */}
             {currentView === 'customer_quick_entry' && (
               <CustomerQuickEntryView
                 customers={customersList}
-                onNavigateView={handleNavigateView}
-                onReloadCustomers={loadCustomersData}
-                isDarkMode={isDarkMode}
-                showToast={showToast}
-              />
-            )}
-
-            {currentView === 'customer_dashboard' && (
-              <CustomerIQDashboard
-                customers={customersList}
-                stats={customerStats}
-                activeCampaignsCount={activeCampaignsCount}
-                onNavigateView={handleNavigateView}
-                onOpenSearchInDatabase={(query) => {
-                  setCustomerSearchSeed(query);
-                  handleNavigateView('customer_list');
-                }}
-                onReloadCustomers={loadCustomersData}
-                isDarkMode={isDarkMode}
-                showToast={showToast}
-              />
-            )}
-
-            {currentView === 'customer_register' && (
-              <CustomerRegistrationView
-                onNavigateView={handleNavigateView}
                 onReloadCustomers={loadCustomersData}
                 isDarkMode={isDarkMode}
                 showToast={showToast}
@@ -2752,17 +2757,8 @@ export default function App() {
             {currentView === 'customer_list' && (
               <CustomerDatabaseView
                 customers={customersList}
-                initialSearchQuery={customerSearchSeed}
-                onNavigateView={handleNavigateView}
-                onReloadCustomers={loadCustomersData}
-                isDarkMode={isDarkMode}
-                showToast={showToast}
-              />
-            )}
-
-            {currentView === 'customer_import_export' && (
-              <CustomerImportExportView
-                customers={customersList}
+                visits={visitsList}
+                stats={customerStats}
                 onNavigateView={handleNavigateView}
                 onReloadCustomers={loadCustomersData}
                 isDarkMode={isDarkMode}

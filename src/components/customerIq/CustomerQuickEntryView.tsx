@@ -7,17 +7,18 @@ import {
   AlertCircle,
   ArrowRight,
   RotateCcw,
-  Users,
-  LayoutDashboard,
-  MessageSquare,
   Unlock,
   Check,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
-  AnalyticsViewType,
   CustomerRecord,
+  CustomerVisitRecord,
+  WhatsAppChannelStatus,
+  WhatsAppGroupStatus,
 } from '../../types';
-import { DuplicateCustomerError } from '../../utils/customerStorage';
+import { registerCustomerVisit } from '../../utils/customerStorage';
 import {
   ConsentControlState,
   ConsentOption,
@@ -27,10 +28,12 @@ import {
   isCustomerConsentUnknown,
   lookupQuickEntryMobile,
   resolveConsentControlKeyAction,
-  submitQuickEntryNewCustomer,
+  submitQuickEntryCustomerVisit,
+  submitQuickEntryRepeatVisit,
   validateQuickEntryMobile,
   validateQuickEntryName,
 } from '../../utils/customerQuickEntry';
+import { formatEntryTimeIST } from '../../utils/customerImportExport';
 import {
   CustomerDetailModal,
   formatChannelLabel,
@@ -40,7 +43,6 @@ import {
 
 interface CustomerQuickEntryViewProps {
   customers: CustomerRecord[];
-  onNavigateView: (view: AnalyticsViewType) => void;
   onReloadCustomers: () => Promise<void>;
   isDarkMode?: boolean;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -48,7 +50,6 @@ interface CustomerQuickEntryViewProps {
 
 export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
   customers,
-  onNavigateView,
   onReloadCustomers,
   isDarkMode = false,
   showToast,
@@ -57,6 +58,7 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const consentGroupRef = useRef<HTMLDivElement | null>(null);
   const existingConsentGroupRef = useRef<HTMLDivElement | null>(null);
+  const repeatNameInputRef = useRef<HTMLInputElement | null>(null);
   const nextCustomerBtnRef = useRef<HTMLButtonElement | null>(null);
   const submitLockRef = useRef(false);
 
@@ -69,7 +71,21 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
     selected: null,
   });
 
+  // Optional fields moved from the removed full registration screen (collapsed by default)
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
+  const [registrationSource, setRegistrationSource] = useState('billing_counter');
+  const [registrationDateInput, setRegistrationDateInput] = useState('');
+  const [consentDateInput, setConsentDateInput] = useState('');
+  const [whatsappChannelStatus, setWhatsappChannelStatus] =
+    useState<WhatsAppChannelStatus>('unknown');
+  const [whatsappGroupStatus, setWhatsappGroupStatus] =
+    useState<WhatsAppGroupStatus>('unknown');
+  const [notes, setNotes] = useState('');
+
   const [existingCustomer, setExistingCustomer] = useState<CustomerRecord | null>(null);
+  const [existingTodayVisit, setExistingTodayVisit] = useState<CustomerVisitRecord | null>(null);
+  const [existingVisitCount, setExistingVisitCount] = useState(0);
+  const [repeatVisitName, setRepeatVisitName] = useState('');
   const [existingConsentState, setExistingConsentState] = useState<ConsentControlState>({
     highlighted: 'yes',
     selected: null,
@@ -123,13 +139,15 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
     } else if (step === 'consent') {
       requestAnimationFrame(() => consentGroupRef.current?.focus());
     } else if (step === 'existing' && existingCustomer) {
-      if (isCustomerConsentUnknown(existingCustomer.whatsappConsent)) {
+      if (!existingTodayVisit) {
+        requestAnimationFrame(() => repeatNameInputRef.current?.focus());
+      } else if (isCustomerConsentUnknown(existingCustomer.whatsappConsent)) {
         requestAnimationFrame(() => existingConsentGroupRef.current?.focus());
       } else {
         requestAnimationFrame(() => nextCustomerBtnRef.current?.focus());
       }
     }
-  }, [step, existingCustomer]);
+  }, [step, existingCustomer, existingTodayVisit]);
 
   // Brief confirmation auto-clear
   useEffect(() => {
@@ -145,7 +163,17 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
     setValidatedMobileDisplay('');
     setCustomerName('');
     setConsentState({ highlighted: 'yes', selected: null });
+    setShowOptionalDetails(false);
+    setRegistrationSource('billing_counter');
+    setRegistrationDateInput('');
+    setConsentDateInput('');
+    setWhatsappChannelStatus('unknown');
+    setWhatsappGroupStatus('unknown');
+    setNotes('');
     setExistingCustomer(null);
+    setExistingTodayVisit(null);
+    setExistingVisitCount(0);
+    setRepeatVisitName('');
     setExistingConsentState({ highlighted: 'yes', selected: null });
     setStepError(null);
     setIsBusy(false);
@@ -179,6 +207,9 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
 
       if (lookup.existingCustomer) {
         setExistingCustomer(lookup.existingCustomer);
+        setExistingTodayVisit(lookup.todayVisit);
+        setExistingVisitCount(lookup.totalVisits);
+        setRepeatVisitName(lookup.existingCustomer.name);
         setExistingConsentState({ highlighted: 'yes', selected: null });
         setStep('existing');
       } else {
@@ -228,31 +259,113 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
     submitLockRef.current = true;
     setIsBusy(true);
     try {
-      const created = await submitQuickEntryNewCustomer({
-        mobileInput,
-        customerName,
-        whatsappConsent: chosenConsent,
-      });
+      const hasOptionalDetails =
+        registrationSource !== 'billing_counter' ||
+        Boolean(registrationDateInput) ||
+        (chosenConsent === 'yes' && Boolean(consentDateInput)) ||
+        whatsappChannelStatus !== 'unknown' ||
+        whatsappGroupStatus !== 'unknown' ||
+        Boolean(notes.trim());
 
+      const result = hasOptionalDetails
+        ? await registerCustomerVisit({
+            name: customerName.trim(),
+            mobile: mobileInput,
+            registrationDate: registrationDateInput
+              ? new Date(registrationDateInput).toISOString()
+              : undefined,
+            registrationSource,
+            whatsappConsent: chosenConsent,
+            consentDate:
+              chosenConsent === 'yes' && consentDateInput
+                ? new Date(consentDateInput).toISOString()
+                : null,
+            consentSource: registrationSource,
+            whatsappChannelStatus,
+            whatsappGroupStatus,
+            notes: notes.trim() || undefined,
+          })
+        : await submitQuickEntryCustomerVisit({
+            mobileInput,
+            customerName,
+            whatsappConsent: chosenConsent,
+          });
+
+      if (result.status === 'already_registered_today') {
+        setExistingCustomer(result.customer);
+        setExistingTodayVisit(result.visit);
+        setRepeatVisitName(result.customer.name);
+        setExistingConsentState({ highlighted: 'yes', selected: null });
+        setStep('existing');
+        setStepError(result.message);
+        showToast?.(`${result.customer.name}: ${result.message}`, 'info');
+        submitLockRef.current = false;
+        setIsBusy(false);
+        return;
+      }
+
+      const created = result.customer;
       setRecentUpdatedIds((prev) => ({ ...prev, [created.id]: 'Saved' }));
       await onReloadCustomers();
+      const label = result.status === 'added_visit' ? 'Visit saved' : 'Saved';
       showToast?.(
-        `Saved: ${created.name} (${created.displayMobile}) · Consent: ${chosenConsent.toUpperCase()}`,
+        `${label}: ${result.visit.name} (${created.displayMobile}) · Consent: ${chosenConsent.toUpperCase()}`,
         'success'
       );
       resetQuickEntry({
-        message: `Saved ${created.name} (${created.displayMobile}) · Consent: ${chosenConsent.toUpperCase()} · Ready for next customer`,
+        message: `${label} ${result.visit.name} (${created.displayMobile}) · Consent: ${chosenConsent.toUpperCase()} · Ready for next customer`,
         tone: 'success',
       });
     } catch (err: any) {
-      if (err instanceof DuplicateCustomerError) {
-        setExistingCustomer(err.existingCustomer);
-        setExistingConsentState({ highlighted: 'yes', selected: null });
-        setStep('existing');
-        setStepError(err.message);
-      } else {
-        setStepError(err?.message || 'Failed to save customer.');
+      setStepError(err?.message || 'Failed to save customer.');
+      submitLockRef.current = false;
+      setIsBusy(false);
+    }
+  };
+
+  // Returning customer on a new business date -> log a new visit row
+  const handleRecordRepeatVisit = async () => {
+    if (!existingCustomer || submitLockRef.current || isBusy) return;
+    setStepError(null);
+
+    const nameCheck = validateQuickEntryName(repeatVisitName);
+    if (!nameCheck.valid) {
+      setStepError(nameCheck.error || 'Enter a valid customer name.');
+      requestAnimationFrame(() => repeatNameInputRef.current?.focus());
+      return;
+    }
+
+    submitLockRef.current = true;
+    setIsBusy(true);
+    try {
+      const result = await submitQuickEntryRepeatVisit({
+        existingCustomer,
+        customerName: nameCheck.cleanedName,
+      });
+
+      if (result.status === 'already_registered_today') {
+        setExistingCustomer(result.customer);
+        setExistingTodayVisit(result.visit);
+        setStepError(result.message);
+        showToast?.(`${result.visit.name}: ${result.message}`, 'info');
+        submitLockRef.current = false;
+        setIsBusy(false);
+        return;
       }
+
+      setRecentUpdatedIds((prev) => ({ ...prev, [result.customer.id]: 'Saved' }));
+      await onReloadCustomers();
+      const nextCount = existingVisitCount + 1;
+      showToast?.(
+        `Visit #${nextCount} recorded: ${result.visit.name} (${result.customer.displayMobile})`,
+        'success'
+      );
+      resetQuickEntry({
+        message: `Visit #${nextCount} recorded for ${result.visit.name} (${result.customer.displayMobile}) · Ready for next customer`,
+        tone: 'success',
+      });
+    } catch (err: any) {
+      setStepError(err?.message || 'Failed to record repeat visit.');
       submitLockRef.current = false;
       setIsBusy(false);
     }
@@ -451,9 +564,9 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
       onKeyDown={handleContainerKeyDown}
       className="max-w-4xl mx-auto space-y-4 animate-fade-in"
     >
-      {/* Header + Quick Module Navigation */}
+      {/* Header */}
       <div
-        className={`p-3.5 sm:p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+        className={`p-3.5 sm:p-4 rounded-xl border ${
           isDarkMode ? 'bg-[#171D2A] border-[#334155]' : 'bg-white border-[#E2E8F0]'
         }`}
       >
@@ -467,33 +580,6 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
           <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             Mobile → Enter → Name → Enter → Yes/No → Enter · Total Registered: {customers.length.toLocaleString('en-IN')}
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigateView('customer_dashboard')}
-            className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <LayoutDashboard className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span>Dashboard</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateView('customer_list')}
-            className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <Users className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <span>Database</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateView('customer_campaigns')}
-            className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>Campaigns</span>
-          </button>
         </div>
       </div>
 
@@ -707,25 +793,16 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
                   {validatedMobileDisplay}
                 </span>
               </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStepError(null);
-                    setStep('name');
-                  }}
-                  className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
-                >
-                  Edit Name
-                </button>
-                <button
-                  type="button"
-                  onClick={() => resetQuickEntry()}
-                  className="text-slate-500 dark:text-slate-400 font-semibold hover:underline cursor-pointer"
-                >
-                  Cancel (Esc)
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStepError(null);
+                  setStep('name');
+                }}
+                className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
+              >
+                Edit Name
+              </button>
             </div>
 
             {renderConsentSelector(
@@ -736,11 +813,173 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
               'Would the customer like to receive offers and updates on WhatsApp?'
             )}
 
+            {/* Optional extra registration fields (collapsed by default so keyboard flow stays fast) */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowOptionalDetails((prev) => !prev)}
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                {showOptionalDetails ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                <span>Optional details (source, dates, channel/group, notes)</span>
+              </button>
+
+              {showOptionalDetails && (
+                <div
+                  className={`mt-2.5 p-3.5 rounded-xl border space-y-3 ${
+                    isDarkMode ? 'bg-[#131927] border-[#334155]' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label
+                        htmlFor="qe-reg-source"
+                        className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Registration Source
+                      </label>
+                      <select
+                        id="qe-reg-source"
+                        value={registrationSource}
+                        onChange={(e) => setRegistrationSource(e.target.value)}
+                        className={`w-full px-3 py-2 rounded-lg border text-xs min-h-[38px] ${
+                          isDarkMode
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        <option value="billing_counter">Billing Counter</option>
+                        <option value="qr_poster">Store QR Poster</option>
+                        <option value="whatsapp_desk">WhatsApp Help Desk</option>
+                        <option value="manual_entry">Manual Entry</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qe-reg-date"
+                        className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Registration Date &amp; Time (blank = now)
+                      </label>
+                      <input
+                        id="qe-reg-date"
+                        type="datetime-local"
+                        value={registrationDateInput}
+                        onChange={(e) => setRegistrationDateInput(e.target.value)}
+                        className={`w-full px-3 py-2 rounded-lg border text-xs font-mono min-h-[38px] ${
+                          isDarkMode
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qe-consent-date"
+                        className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Consent Date &amp; Time (blank = now)
+                      </label>
+                      <input
+                        id="qe-consent-date"
+                        type="datetime-local"
+                        disabled={consentState.selected !== 'yes'}
+                        value={consentDateInput}
+                        onChange={(e) => setConsentDateInput(e.target.value)}
+                        className={`w-full px-3 py-2 rounded-lg border text-xs font-mono min-h-[38px] disabled:opacity-50 ${
+                          isDarkMode
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qe-channel-status"
+                        className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        WhatsApp Channel Status
+                      </label>
+                      <select
+                        id="qe-channel-status"
+                        value={whatsappChannelStatus}
+                        onChange={(e) =>
+                          setWhatsappChannelStatus(e.target.value as WhatsAppChannelStatus)
+                        }
+                        className={`w-full px-3 py-2 rounded-lg border text-xs min-h-[38px] ${
+                          isDarkMode
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        <option value="unknown">Unknown</option>
+                        <option value="following">Following</option>
+                        <option value="not_following">Not Following</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qe-group-status"
+                        className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        WhatsApp Group Status
+                      </label>
+                      <select
+                        id="qe-group-status"
+                        value={whatsappGroupStatus}
+                        onChange={(e) =>
+                          setWhatsappGroupStatus(e.target.value as WhatsAppGroupStatus)
+                        }
+                        className={`w-full px-3 py-2 rounded-lg border text-xs min-h-[38px] ${
+                          isDarkMode
+                            ? 'bg-slate-950 border-slate-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        <option value="unknown">Unknown</option>
+                        <option value="joined">Joined</option>
+                        <option value="not_joined">Not Joined</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="qe-notes"
+                        className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Notes
+                      </label>
+                      <textarea
+                        id="qe-notes"
+                        rows={2}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Optional customer notes..."
+                        className={`w-full px-3 py-2 rounded-lg border text-xs ${
+                          isDarkMode
+                            ? 'bg-slate-950 border-slate-700 text-white placeholder-slate-500'
+                            : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
               <button
                 type="button"
                 onClick={() => resetQuickEntry()}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Cancel (Esc)
               </button>
@@ -764,16 +1003,93 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Existing Customer Found — No Duplicate Created
+                  {existingTodayVisit
+                    ? 'Already registered today'
+                    : 'Returning Customer — Log New Visit'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Existing customer details and consent preference are preserved
+                  {existingTodayVisit
+                    ? 'Customer is already registered today for this business date. No duplicate visit was added.'
+                    : `Previous visits recorded: ${existingVisitCount}. Saving adds a new visit and keeps earlier visits intact.`}
                 </p>
               </div>
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
                 {existingCustomer.id}
               </span>
             </div>
+
+            {existingTodayVisit ? (
+              <div
+                className={`p-3.5 rounded-xl border text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 ${
+                  isDarkMode
+                    ? 'bg-amber-950/30 border-amber-800 text-amber-100'
+                    : 'bg-amber-50 border-amber-200 text-amber-950'
+                }`}
+              >
+                <div>
+                  <span className="text-amber-700 dark:text-amber-300 block">Today&apos;s Visit Name</span>
+                  <strong className="text-sm">{existingTodayVisit.name}</strong>
+                </div>
+                <div>
+                  <span className="text-amber-700 dark:text-amber-300 block">Time (IST)</span>
+                  <strong className="font-mono tabular-nums">
+                    {formatEntryTimeIST(existingTodayVisit.registrationDate)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-amber-700 dark:text-amber-300 block">Business Date</span>
+                  <strong className="font-mono tabular-nums">{existingTodayVisit.businessDate}</strong>
+                </div>
+                <div>
+                  <span className="text-amber-700 dark:text-amber-300 block">Total Visits</span>
+                  <strong className="font-mono tabular-nums">{Math.max(existingVisitCount, 1)}</strong>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <label
+                  htmlFor="quick-entry-repeat-name"
+                  className="text-xs font-bold text-slate-800 dark:text-slate-200 block"
+                >
+                  Name for this visit (edit only if changed; past visits keep their original name)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="quick-entry-repeat-name"
+                    ref={repeatNameInputRef}
+                    type="text"
+                    autoComplete="off"
+                    value={repeatVisitName}
+                    onChange={(e) => {
+                      setRepeatVisitName(e.target.value);
+                      if (stepError) setStepError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleRecordRepeatVisit();
+                      }
+                    }}
+                    className={`flex-1 px-4 py-2.5 rounded-xl border text-base min-h-[48px] focus:outline-none focus:ring-2 focus:ring-violet-500 ${
+                      isDarkMode
+                        ? 'bg-[#131927] border-[#334155] text-[#F8FAFC]'
+                        : 'bg-white border-[#E2E8F0] text-[#171D2A]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleRecordRepeatVisit()}
+                    className="min-h-[48px] px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{isBusy ? 'Saving...' : 'Record Visit (Enter)'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
@@ -789,7 +1105,7 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
                 </strong>
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block">Registration Date</span>
+                <span className="text-slate-500 dark:text-slate-400 block">First Registered</span>
                 <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200 font-semibold">
                   {formatDateTimeReadable(existingCustomer.registrationDate)}
                 </span>
@@ -870,7 +1186,11 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
                     resetQuickEntry();
                   }
                 }}
-                className="min-h-[48px] px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                className={`min-h-[48px] px-6 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer ${
+                  existingTodayVisit
+                    ? 'bg-violet-600 hover:bg-violet-700 text-white'
+                    : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
                 <span>DONE / NEXT CUSTOMER</span>
                 <ArrowRight className="w-4 h-4" />
@@ -895,15 +1215,6 @@ export const CustomerQuickEntryView: React.FC<CustomerQuickEntryViewProps> = ({
               Latest customers recorded on this counter PC/device
             </p>
           </div>
-          {customers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigateView('customer_list')}
-              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
-            >
-              View All ({customers.length.toLocaleString('en-IN')})
-            </button>
-          )}
         </div>
 
         {recentRegistrations.length === 0 ? (

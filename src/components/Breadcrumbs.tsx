@@ -54,11 +54,8 @@ export const VIEW_TITLES: Record<AnalyticsViewType, string> = {
   stock_variations: 'Stock Variations',
   near_expiry: 'Near Expiry Hub',
   customer_quick_entry: 'Quick Entry',
-  customer_dashboard: 'Connect IQ Dashboard',
-  customer_register: 'Register Customer',
   customer_list: 'All Customers',
-  customer_import_export: 'Customer Import & Export',
-  customer_campaigns: 'WhatsApp Campaigns'
+  customer_campaigns: 'Campaigns'
 };
 
 export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
