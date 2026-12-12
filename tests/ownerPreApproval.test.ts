@@ -764,5 +764,5 @@ test('5. Owner Dashboard Pre-Approve UI and core app storage safeguards remain i
 
   const storageSrc = fs.readFileSync(path.resolve('src/utils/indexedDB.ts'), 'utf8');
   assert.ok(storageSrc.includes('BSMIQOfflineOnlyDB_v1'));
-  assert.ok(storageSrc.includes('DB_VERSION = 18'));
+  assert.ok(storageSrc.includes('DB_VERSION = 19'));
 });

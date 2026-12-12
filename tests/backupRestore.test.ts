@@ -276,11 +276,11 @@ test('localStorage allowlist captures app preferences and excludes tokens/passwo
   assert.equal(collected.user_password, undefined);
 });
 
-test('backs up and restores all 18 existing object stores (including out-of-line keys, Blobs, & empty stores) plus localStorage', async () => {
+test('backs up and restores all 19 existing object stores (including out-of-line keys, Blobs, & empty stores) plus localStorage', async () => {
   const sourceIdb = new IDBFactory();
   const sourceDb = await openTestDB(sourceIdb, DB_VERSION);
 
-  assert.equal(sourceDb.objectStoreNames.length, 18);
+  assert.equal(sourceDb.objectStoreNames.length, 19);
 
   await putRecord(sourceDb, 'products', { id: 'p1', barcode: '8901234567890', name: 'Basmati Rice 5KG', stock: 18 });
   await putRecord(sourceDb, 'meta', { fileName: 'REG-STAT.xlsx', uploadedAt: '2026-04-10T09:00:00Z' }, 'store_1');
@@ -316,8 +316,8 @@ test('backs up and restores all 18 existing object stores (including out-of-line
   });
 
   assert.equal(exportRes.saved, true);
-  assert.equal(exportRes.manifest.stores.length, 18);
-  assert.equal(exportRes.manifest.totalRecords, 14);
+  assert.equal(exportRes.manifest.stores.length, 19);
+  assert.equal(exportRes.manifest.totalRecords, 15);
   assert.equal(exportRes.manifest.localStorageCount, 3);
   sourceDb.close();
 
@@ -339,8 +339,8 @@ test('backs up and restores all 18 existing object stores (including out-of-line
   assert.equal(restoreRes.verified, true);
   assert.equal(restoreRes.indexedDbVerified, true);
   assert.equal(restoreRes.localStorageVerified, true);
-  assert.equal(restoreRes.restoredStoresCount, 18);
-  assert.equal(restoreRes.totalRestoredRecords, 14);
+  assert.equal(restoreRes.restoredStoresCount, 19);
+  assert.equal(restoreRes.totalRestoredRecords, 15);
   assert.equal(restoreRes.restoredLocalStorageCount, 3);
   assert.equal(recoveryStore.getBytes(), null); // cleaned up after verified completion
   assert.equal(targetStorage.getItem(RESTORE_RECOVERY_MARKER_KEY), null);
@@ -351,6 +351,7 @@ test('backs up and restores all 18 existing object stores (including out-of-line
 
   const restoredMeta = await getAllEntries(targetDb, 'meta');
   assert.deepEqual(restoredMeta, [
+    { key: 'customer_visits_v19_migrated', value: true },
     { key: 'store_1', value: { fileName: 'REG-STAT.xlsx', uploadedAt: '2026-04-10T09:00:00Z' } },
   ]);
 
@@ -410,7 +411,7 @@ test('store protection rejects backups missing local stores by default and NEVER
     recoveryStore,
     missingStoreStrategy: 'preserve_missing',
   });
-  assert.equal(res.preservedMissingStoresCount, 17);
+  assert.equal(res.preservedMissingStoresCount, 18);
   const afterProducts = await getAllEntries(liveDb, 'products');
   const afterBatches = await getAllEntries(liveDb, 'near_expiry_batches');
   assert.equal((afterProducts[0].value as any).id, 'new_p');
@@ -463,7 +464,10 @@ test('partial failure recovery: if localStorage fails after IndexedDB commit, co
   assert.equal(afterProducts.length, 1);
   assert.equal((afterProducts[0].value as any).name, 'Original Safe SKU 1');
   const afterMeta = await getAllEntries(liveDb, 'meta');
-  assert.deepEqual(afterMeta, [{ key: 'store_1', value: { fileName: 'SAFE.xlsx' } }]);
+  assert.deepEqual(afterMeta, [
+    { key: 'customer_visits_v19_migrated', value: true },
+    { key: 'store_1', value: { fileName: 'SAFE.xlsx' } },
+  ]);
   assert.equal(liveStorage.getItem('stockscan_theme'), 'light');
   assert.equal(liveStorage.getItem('floor_audit_active_checker'), 'OriginalUser');
   assert.equal(liveStorage.getItem('stockscan_selected_store'), null);
@@ -496,8 +500,8 @@ test('crash/interruption recovery: detects durable recovery marker and restores 
       phase: 'writing_local_storage',
       startedAt: new Date().toISOString(),
       targetBackupCreatedAt: new Date().toISOString(),
-      preRestoreTotalRecords: 1,
-      preRestoreStoreCount: 15,
+      preRestoreTotalRecords: 2,
+      preRestoreStoreCount: 19,
       durableSnapshotSaved: true,
     })
   );
@@ -508,14 +512,14 @@ test('crash/interruption recovery: detects durable recovery marker and restores 
   });
   assert.ok(pending);
   assert.equal(pending.snapshotValid, true);
-  assert.equal(pending.snapshotManifest?.totalRecords, 1);
+  assert.equal(pending.snapshotManifest?.totalRecords, 2);
 
   const recovered = await recoverFromPendingSnapshot({
     db,
     storage: preStorage,
     recoveryStore,
   });
-  assert.equal(recovered.restoredRecords, 1);
+  assert.equal(recovered.restoredRecords, 2);
 
   const restoredProds = await getAllEntries(db, 'products');
   assert.equal(restoredProds.length, 1);
@@ -623,7 +627,7 @@ test('dynamically discovers and restores a 16th future object store without hard
   });
   db1.close();
 
-  assert.equal(exportRes.manifest.stores.length, 19);
+  assert.equal(exportRes.manifest.stores.length, 20);
 
   const idb2 = new IDBFactory();
   const db2 = await openTestDB(idb2, DB_VERSION + 1, futureUpgrade);
@@ -699,7 +703,7 @@ test('rejects corrupted, tampered, wrong-app, or future-version archives BEFORE 
   sourceDb.close();
 });
 
-test('handles large dataset (6,500 records across full 18-store schema) and cross-platform Android <-> Electron restore', async () => {
+test('handles large dataset (6,500 records across full 19-store schema) and cross-platform Android <-> Electron restore', async () => {
   const sourceIdb = new IDBFactory();
   const sourceDb = await openTestDB(sourceIdb, DB_VERSION);
 
@@ -737,8 +741,8 @@ test('handles large dataset (6,500 records across full 18-store schema) and cros
 
   assert.equal(exportRes.manifest.format, BACKUP_FORMAT_ID);
   assert.equal(exportRes.manifest.appId, BACKUP_APP_ID);
-  assert.equal(exportRes.manifest.stores.length, 18);
-  assert.equal(exportRes.manifest.totalRecords, 6500);
+  assert.equal(exportRes.manifest.stores.length, 19);
+  assert.equal(exportRes.manifest.totalRecords, 6501);
 
   const windowsIdb = new IDBFactory();
   const windowsDb = await openTestDB(windowsIdb, DB_VERSION);
@@ -754,7 +758,7 @@ test('handles large dataset (6,500 records across full 18-store schema) and cros
   });
 
   assert.equal(restoreRes.verified, true);
-  assert.equal(restoreRes.totalRestoredRecords, 6500);
+  assert.equal(restoreRes.totalRestoredRecords, 6501);
   assert.equal(windowsStorage.getItem('stockscan_theme'), 'dark');
 
   const restoredProducts = await getAllEntries(windowsDb, 'products');

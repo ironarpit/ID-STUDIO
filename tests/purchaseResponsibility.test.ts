@@ -262,6 +262,8 @@ test('IndexedDB schema version is >= 16 and upgrade handler idempotently preserv
       mockStoreIndices.get(name)!.add(idx);
       createdIndexes.push({ store: name, index: idx, keyPath });
     },
+    getAll: () => ({ result: [], onsuccess: null as null | (() => void) }),
+    put: () => ({}),
   });
 
   const mockDb = {
@@ -288,6 +290,7 @@ test('IndexedDB schema version is >= 16 and upgrade handler idempotently preserv
     'customers',
     'customer_activity',
     'customer_campaigns',
+    'visits',
   ]);
   assert.deepEqual(createdIndexes, [
     { store: STORE_PURCHASE_RECORDS, index: 'bansalCode', keyPath: 'bansalCode' },
@@ -302,6 +305,8 @@ test('IndexedDB schema version is >= 16 and upgrade handler idempotently preserv
     { store: 'customer_campaigns', index: 'createdAt', keyPath: 'createdAt' },
     { store: 'customer_campaigns', index: 'status', keyPath: 'status' },
     { store: 'customer_campaigns', index: 'updatedAt', keyPath: 'updatedAt' },
+    { store: 'visits', index: 'businessDate', keyPath: 'businessDate' },
+    { store: 'visits', index: 'normalized_mobile', keyPath: 'normalized_mobile' },
   ]);
 });
 

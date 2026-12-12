@@ -108,7 +108,7 @@ function installFakeBrowserEnvironment(options?: {
   return { openedUrls, clickedAnchors };
 }
 
-test('IndexedDB upgrades non-destructively from v17 to v18 preserving v17 customers and adding customer_campaigns', async () => {
+test('IndexedDB upgrades non-destructively from v17 to v19 preserving v17 customers and adding customer_campaigns', async () => {
   closeCachedDBConnection();
   const factory = new IDBFactory();
 
@@ -170,9 +170,9 @@ test('IndexedDB upgrades non-destructively from v17 to v18 preserving v17 custom
   (globalThis as any).IDBKeyRange = IDBKeyRange;
   (globalThis as any).window = { indexedDB: factory, IDBKeyRange, dispatchEvent: () => true };
 
-  assert.equal(DB_VERSION, 18);
+  assert.equal(DB_VERSION, 19);
   const db = await openDB();
-  assert.equal(db.version, 18);
+  assert.equal(db.version, 19);
   assert.equal(db.objectStoreNames.contains(STORE_CUSTOMER_CAMPAIGNS), true);
   assert.equal(db.objectStoreNames.contains(STORE_CUSTOMERS), true);
 

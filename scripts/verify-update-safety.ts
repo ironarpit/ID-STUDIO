@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { ensureObjectStoresAndIndexes } from '../src/utils/indexedDB';
 
 export type VerifyMode = 'all' | 'android' | 'windows';
 
@@ -16,7 +17,7 @@ export interface VerifyResult {
   errors: string[];
 }
 
-const REQUIRED_IDB_STORES = [
+const PRE_V19_IDB_STORES = [
   'products',
   'meta',
   'history',
@@ -35,6 +36,11 @@ const REQUIRED_IDB_STORES = [
   'customers',
   'customer_activity',
   'customer_campaigns',
+];
+
+const REQUIRED_IDB_STORES = [
+  ...PRE_V19_IDB_STORES,
+  'visits',
 ];
 
 const REQUIRED_ANDROID_SECRETS = [
@@ -56,13 +62,13 @@ export function verifyIndexedDbSafetyContent(source: string): void {
   if (!/export\s+const\s+DB_NAME\s*=\s*['"]BSMIQOfflineOnlyDB_v1['"]/.test(source)) {
     throw new Error("IndexedDB DB_NAME must remain 'BSMIQOfflineOnlyDB_v1'.");
   }
-  if (!/export\s+const\s+DB_VERSION\s*=\s*18\s*;/.test(source)) {
-    throw new Error('IndexedDB DB_VERSION must remain 18 unless an explicit tested non-destructive migration is approved.');
+  if (!/export\s+const\s+DB_VERSION\s*=\s*19\s*;/.test(source)) {
+    throw new Error('IndexedDB DB_VERSION must remain 19 unless an explicit tested non-destructive migration is approved.');
   }
 
   for (const storeName of REQUIRED_IDB_STORES) {
     if (!source.includes(`'${storeName}'`) && !source.includes(`"${storeName}"`)) {
-      throw new Error(`Missing required IndexedDB object store definition: ${storeName}`);
+      throw new Error(`Missing required IndexedDB object store definition (v19): ${storeName}`);
     }
   }
 
@@ -74,7 +80,136 @@ export function verifyIndexedDbSafetyContent(source: string): void {
   }
   const upgradeBody = upgradeFnMatch[0];
   if (/\bdeleteObjectStore\s*\(/.test(upgradeBody) || /\bdeleteDatabase\s*\(/.test(upgradeBody)) {
-    throw new Error('Destructive IndexedDB operation (deleteObjectStore/deleteDatabase) detected inside upgrade handler.');
+    throw new Error('Destructive IndexedDB operation (deleteObjectStore/deleteDatabase) detected inside v19 upgrade handler.');
+  }
+  if (/\.\s*name\s*=(?!=)/.test(upgradeBody)) {
+    throw new Error('Destructive IndexedDB operation (object store rename via .name assignment) detected inside v19 upgrade handler.');
+  }
+
+  for (const storeName of REQUIRED_IDB_STORES) {
+    const constMatch = source.match(
+      new RegExp(`(?:export\\s+)?const\\s+([A-Z0-9_]+)\\s*=\\s*['"]${storeName}['"]`)
+    );
+    const storeToken = constMatch ? constMatch[1] : null;
+    const createsByLiteral = new RegExp(`\\.createObjectStore\\s*\\(\\s*['"]${storeName}['"]`).test(upgradeBody);
+    const createsByConst = storeToken
+      ? new RegExp(`\\.createObjectStore\\s*\\(\\s*${storeToken}\\b`).test(upgradeBody)
+      : false;
+    if (!createsByLiteral && !createsByConst) {
+      throw new Error(
+        `IndexedDB v19 upgrade handler must create or preserve required object store '${storeName}'.`
+      );
+    }
+  }
+}
+
+export function verifyV19UpgradeNonDestructive(): void {
+  interface MockStore {
+    readonly name: string;
+    indexNames: { contains: (indexName: string) => boolean };
+    createIndex: (indexName: string) => Record<string, unknown>;
+    getAll: () => { result: unknown[]; onsuccess: null | (() => void) };
+    put: (value: unknown, key?: unknown) => Record<string, unknown>;
+  }
+
+  const stores = new Map<string, MockStore>();
+  const pendingRequests: Array<{ result: unknown[]; onsuccess: null | (() => void) }> = [];
+
+  const makeStore = (initialName: string): MockStore => {
+    const indexes = new Set<string>();
+    const store: MockStore = {
+      get name() {
+        return initialName;
+      },
+      set name(nextName: string) {
+        throw new Error(
+          `Destructive IndexedDB operation: v19 upgrade handler attempted to rename store '${initialName}' to '${nextName}'.`
+        );
+      },
+      indexNames: {
+        contains: (indexName: string) => indexes.has(indexName),
+      },
+      createIndex: (indexName: string) => {
+        indexes.add(indexName);
+        return { name: indexName };
+      },
+      getAll: () => {
+        const req: { result: unknown[]; onsuccess: null | (() => void) } = {
+          result:
+            initialName === 'customers'
+              ? [
+                  {
+                    id: 'CUST-SAFETY-1',
+                    normalizedMobile: '9876543210',
+                    name: 'Safety Check',
+                    registrationDate: '2026-12-10T07:00:00.000Z',
+                    businessDate: '2026-12-10',
+                    createdAt: '2026-12-10T07:00:00.000Z',
+                  },
+                ]
+              : [],
+          onsuccess: null,
+        };
+        pendingRequests.push(req);
+        return req;
+      },
+      put: () => ({}),
+    };
+    return store;
+  };
+
+  for (const existingStoreName of PRE_V19_IDB_STORES) {
+    stores.set(existingStoreName, makeStore(existingStoreName));
+  }
+
+  const mockDb = {
+    objectStoreNames: {
+      contains: (name: string) => stores.has(name),
+    },
+    createObjectStore: (name: string) => {
+      if (stores.has(name)) {
+        throw new Error(`IndexedDB v19 upgrade handler attempted to recreate existing store '${name}'.`);
+      }
+      const created = makeStore(name);
+      stores.set(name, created);
+      return created;
+    },
+    deleteObjectStore: (name: string) => {
+      throw new Error(`Destructive IndexedDB operation: v19 upgrade handler attempted to delete store '${name}'.`);
+    },
+  };
+
+  const mockTx = {
+    objectStore: (name: string) => {
+      const found = stores.get(name);
+      if (!found) {
+        throw new Error(`IndexedDB v19 upgrade handler accessed missing store '${name}'.`);
+      }
+      return found;
+    },
+  };
+
+  ensureObjectStoresAndIndexes(
+    mockDb as unknown as IDBDatabase,
+    mockTx as unknown as IDBTransaction
+  );
+  for (const req of pendingRequests) {
+    req.onsuccess?.();
+  }
+
+  for (const existingStoreName of PRE_V19_IDB_STORES) {
+    const store = stores.get(existingStoreName);
+    if (!store || store.name !== existingStoreName) {
+      throw new Error(
+        `IndexedDB v19 upgrade handler failed to preserve existing store '${existingStoreName}'.`
+      );
+    }
+  }
+  if (!stores.has('customers')) {
+    throw new Error("IndexedDB v19 upgrade failed: 'customers' object store is missing after upgrade.");
+  }
+  if (!stores.has('visits')) {
+    throw new Error("IndexedDB v19 upgrade failed: 'visits' object store is missing after upgrade.");
   }
 }
 
@@ -247,10 +382,16 @@ export function verifyUpdateSafety(options: VerifyOptions = {}): VerifyResult {
     }
   };
 
-  runCheck('IndexedDB identity & non-destructive schema (BSMIQOfflineOnlyDB_v1, v18)', () => {
+  runCheck('IndexedDB identity & non-destructive schema (BSMIQOfflineOnlyDB_v1, v19)', () => {
     const idb = readText(rootDir, 'src/utils/indexedDB.ts');
     verifyIndexedDbSafetyContent(idb);
   });
+
+  if (path.resolve(rootDir) === path.resolve(process.cwd())) {
+    runCheck('IndexedDB v19 upgrade preserves existing stores without delete/rename (customers & visits present)', () => {
+      verifyV19UpgradeNonDestructive();
+    });
+  }
 
   runCheck('Gitignore keystore protection', () => {
     const gitignore = readText(rootDir, '.gitignore');

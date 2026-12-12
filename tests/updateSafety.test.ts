@@ -63,6 +63,18 @@ test('rejects destructive IndexedDB migrations or renamed DB identity', () => {
     'db.deleteObjectStore(STORE_PRODUCTS);\n  if (!db.objectStoreNames.contains(STORE_PRODUCTS)) {'
   );
   assert.throws(() => verifyIndexedDbSafetyContent(destructiveUpgrade), /Destructive IndexedDB/);
+
+  const renamedStore = realIdb.replace(
+    'if (!db.objectStoreNames.contains(STORE_PRODUCTS)) {',
+    "customersStore!.name = 'customers_renamed';\n  if (!db.objectStoreNames.contains(STORE_PRODUCTS)) {"
+  );
+  assert.throws(() => verifyIndexedDbSafetyContent(renamedStore), /rename/i);
+
+  const missingVisits = realIdb.replace("= 'visits';", "= 'other_store';");
+  assert.throws(() => verifyIndexedDbSafetyContent(missingVisits), /visits/);
+
+  const wrongVersion = realIdb.replace('DB_VERSION = 19;', 'DB_VERSION = 18;');
+  assert.throws(() => verifyIndexedDbSafetyContent(wrongVersion), /remain 19/);
 });
 
 test('rejects changes to Electron origin (app://idstudio), partition (persist:idstudio), NSIS identity, or deleteAppDataOnUninstall', () => {

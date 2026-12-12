@@ -814,7 +814,7 @@ test('7. Owner Dashboard auto-approval UI controls and core ID STUDIO storage/id
 
   const storageSrc = fs.readFileSync(path.resolve('src/utils/indexedDB.ts'), 'utf8');
   assert.ok(storageSrc.includes('BSMIQOfflineOnlyDB_v1'));
-  assert.ok(storageSrc.includes('DB_VERSION = 18'));
+  assert.ok(storageSrc.includes('DB_VERSION = 19'));
 
   const electronMain = fs.readFileSync(path.resolve('electron/main.ts'), 'utf8');
   assert.ok(electronMain.includes("APP_SCHEME = 'app'"));

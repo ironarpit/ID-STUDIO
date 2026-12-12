@@ -1028,7 +1028,7 @@ test('Scenario 14: Minimal Google Login UI, neutral startup surface, offline DB 
 
   // Offline DB & Platform Identifiers preserved verbatim
   assert.ok(dbSrc.includes('BSMIQOfflineOnlyDB_v1'));
-  assert.match(dbSrc, /DB_VERSION\s*=\s*18/);
+  assert.match(dbSrc, /DB_VERSION\s*=\s*19/);
   assert.ok(electronMainSrc.includes("APP_SCHEME = 'app'"));
   assert.ok(electronMainSrc.includes("APP_HOST = 'idstudio'"));
   assert.ok(electronMainSrc.includes('persist:idstudio'));
